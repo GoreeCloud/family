@@ -57,3 +57,5 @@ Private multi-user collaboration: synthetic revision-bound field editing, scoped
 Persistent collaboration fixture: 161 PostgreSQL checks (32 additional) verify atomic field patches, distinct-editor conflicts, transactional history, restore, bounded retention and current editor authorization. No production accounts or connected client.
 
 Typed collaboration integration: 124 Rust tests and 164 PostgreSQL fixture checks; Patch/History dispatch, validated receipts and current-revision history envelope, uncertain-write handling. No real driver or HTTP/UI integration.
+
+Sharing Pass foundation: account-bound, confirmed, time-limited child/category View/Edit invitations in the synthetic repository, using existing grants and scoped revocation. 133 Rust tests (9 added). No actual invitation delivery, identity, production consent or persistent invitation lifecycle.

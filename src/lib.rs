@@ -5,6 +5,7 @@ pub mod api;
 pub mod collaboration;
 pub mod emergency;
 pub mod inbox;
+pub mod invitations;
 pub mod repository;
 pub mod request_lifecycle;
 pub mod storage_bridge;

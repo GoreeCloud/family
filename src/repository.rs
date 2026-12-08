@@ -2,6 +2,10 @@
 use crate::collaboration::{
     Change, ChangeHistory, ChangeKind, EditOutcome, EditPatch, MAX_CHANGE_HISTORY,
 };
+use crate::invitations::{
+    Category, Invitation, InviteId, Offer, Permission, Preview, State, MAX_ACCESS_LIFETIME,
+    MAX_INVITES, MAX_OFFER_LIFETIME, MAX_SELECTIONS,
+};
 use crate::{
     authorize, AccountId, Action, DataClass, Decision, Grant, HouseholdId, ProfileId, Scope,
     Session, Target,
@@ -106,6 +110,9 @@ pub struct Repository {
     profiles: BTreeMap<ProfileId, HouseholdId>,
     memberships: BTreeSet<(HouseholdId, AccountId)>,
     grants: Vec<Grant>,
+    fixture_grant_count: usize,
+    invitation_admins: BTreeSet<(HouseholdId, AccountId)>,
+    invitations: BTreeMap<(HouseholdId, InviteId), Invitation>,
     records: BTreeMap<(HouseholdId, RecordId), Record>,
     links: BTreeSet<(HouseholdId, RecordId, RecordId)>,
 }
@@ -128,10 +135,245 @@ impl Repository {
         Ok(Self {
             profiles,
             memberships,
+            fixture_grant_count: grants.len(),
+            invitation_admins: BTreeSet::new(),
+            invitations: BTreeMap::new(),
             grants,
             records: BTreeMap::new(),
             links: BTreeSet::new(),
         })
+    }
+    /// Trusted fixture setup only: administrator designation is not an edit grant.
+    pub fn from_collaboration_fixture(
+        profiles: Vec<(ProfileId, HouseholdId)>,
+        memberships: Vec<(HouseholdId, AccountId)>,
+        grants: Vec<Grant>,
+        admins: Vec<(HouseholdId, AccountId)>,
+    ) -> Result<Self, StoreError> {
+        let mut repo = Self::from_fixture(profiles, memberships, grants)?;
+        if admins
+            .iter()
+            .any(|p| p.0 .0 == 0 || p.1 .0 == 0 || !repo.memberships.contains(p))
+        {
+            return Err(StoreError::Invalid);
+        }
+        repo.invitation_admins = admins.into_iter().collect();
+        Ok(repo)
+    }
+    fn fresh_invitation_session(s: &Session, now: u64) -> bool {
+        s.active
+            && s.account.0 != 0
+            && s.household.0 != 0
+            && s.step_up_at
+                .is_some_and(|t| t <= now && now - t <= crate::STEP_UP_MAX_AGE)
+    }
+    fn invitation_admin(&self, s: &Session, now: u64) -> bool {
+        Self::fresh_invitation_session(s, now)
+            && self.invitation_admins.contains(&(s.household, s.account))
+            && self.memberships.contains(&(s.household, s.account))
+    }
+    fn invitation_covered(
+        &self,
+        h: HouseholdId,
+        issuer: AccountId,
+        offer: &Offer,
+        now: u64,
+    ) -> bool {
+        self.invitation_admins.contains(&(h, issuer))
+            && self.memberships.contains(&(h, issuer))
+            && offer.selections.iter().all(|s| {
+                let class = match s.category {
+                    Category::Schedule => DataClass::Schedule,
+                    Category::Task => DataClass::Task,
+                    Category::Note => DataClass::Note,
+                };
+                self.profiles.get(&s.child) == Some(&h)
+                    && [Action::Read, Action::Write]
+                        .into_iter()
+                        .filter(|a| *a == Action::Read || s.permission == Permission::Edit)
+                        .all(|action| {
+                            self.grants[..self.fixture_grant_count].iter().any(|g| {
+                                g.account == issuer
+                                    && g.household == h
+                                    && g.scope == Scope::Child(s.child)
+                                    && g.classes.contains(&class)
+                                    && g.actions.contains(&action)
+                                    && !g.revoked
+                                    && g.starts_at <= now
+                                    && g.expires_at >= offer.access_expires
+                            })
+                        })
+            })
+    }
+    pub fn offer_invitation(
+        &mut self,
+        s: &Session,
+        offer: Offer,
+        confirmed: bool,
+        now: u64,
+    ) -> Result<Preview, StoreError> {
+        if !self.invitation_admin(s, now) {
+            return Err(StoreError::Unavailable);
+        }
+        if !confirmed
+            || offer.id.0 == 0
+            || offer.recipient.0 == 0
+            || offer.recipient == s.account
+            || offer.selections.is_empty()
+            || offer.selections.len() > MAX_SELECTIONS
+            || offer.selections.iter().any(|x| x.child.0 == 0)
+            || offer
+                .selections
+                .iter()
+                .map(|x| (x.child, x.category))
+                .collect::<BTreeSet<_>>()
+                .len()
+                != offer.selections.len()
+            || offer.offer_expires <= now
+            || offer.offer_expires - now > MAX_OFFER_LIFETIME
+            || offer.access_expires <= offer.offer_expires
+            || offer.access_expires - now > MAX_ACCESS_LIFETIME
+        {
+            return Err(StoreError::Invalid);
+        }
+        if !self.invitation_covered(s.household, s.account, &offer, now) {
+            return Err(StoreError::Unavailable);
+        }
+        let key = (s.household, offer.id);
+        if self.invitations.contains_key(&key)
+            || self.invitations.values().any(|i| {
+                i.household == s.household
+                    && i.offer.recipient == offer.recipient
+                    && matches!(i.state_at(now), State::Pending | State::Accepted)
+            })
+        {
+            return Err(StoreError::Unavailable);
+        }
+        if self
+            .invitations
+            .keys()
+            .filter(|(h, _)| *h == s.household)
+            .count()
+            >= MAX_INVITES
+        {
+            return Err(StoreError::Capacity);
+        }
+        let invitation = Invitation {
+            household: s.household,
+            issuer: s.account,
+            offer,
+            revision: 1,
+            state: State::Pending,
+            changed_at: now,
+            grants: vec![],
+        };
+        let preview = invitation.preview(now);
+        self.invitations.insert(key, invitation);
+        Ok(preview)
+    }
+    pub fn preview_invitation(
+        &self,
+        s: &Session,
+        id: InviteId,
+        now: u64,
+    ) -> Result<Preview, StoreError> {
+        let i = self
+            .invitations
+            .get(&(s.household, id))
+            .ok_or(StoreError::Unavailable)?;
+        if !Self::fresh_invitation_session(s, now)
+            || now < i.changed_at
+            || !(s.account == i.offer.recipient || self.invitation_admin(s, now))
+        {
+            return Err(StoreError::Unavailable);
+        }
+        Ok(i.preview(now))
+    }
+    pub fn accept_invitation(
+        &mut self,
+        s: &Session,
+        id: InviteId,
+        expected: u64,
+        confirmed: bool,
+        now: u64,
+    ) -> Result<Preview, StoreError> {
+        let key = (s.household, id);
+        let i = self.invitations.get(&key).ok_or(StoreError::Unavailable)?;
+        if !confirmed
+            || !Self::fresh_invitation_session(s, now)
+            || s.account != i.offer.recipient
+            || i.revision != expected
+            || now < i.changed_at
+            || i.state_at(now) != State::Pending
+            || !self.invitation_covered(i.household, i.issuer, &i.offer, now)
+        {
+            return Err(StoreError::Unavailable);
+        }
+        let new_grants: Vec<_> = i
+            .offer
+            .selections
+            .iter()
+            .map(|selection| Grant {
+                account: s.account,
+                household: s.household,
+                scope: Scope::Child(selection.child),
+                classes: [match selection.category {
+                    Category::Schedule => DataClass::Schedule,
+                    Category::Task => DataClass::Task,
+                    Category::Note => DataClass::Note,
+                }]
+                .into_iter()
+                .collect(),
+                actions: if selection.permission == Permission::Edit {
+                    [Action::Read, Action::Write].into_iter().collect()
+                } else {
+                    [Action::Read].into_iter().collect()
+                },
+                starts_at: now,
+                expires_at: i.offer.access_expires,
+                revoked: false,
+            })
+            .collect();
+        let indices = (self.grants.len()..self.grants.len() + new_grants.len()).collect();
+        self.memberships.insert((s.household, s.account));
+        self.grants.extend(new_grants);
+        let i = self
+            .invitations
+            .get_mut(&key)
+            .ok_or(StoreError::Unavailable)?;
+        i.grants = indices;
+        i.state = State::Accepted;
+        i.revision += 1;
+        i.changed_at = now;
+        Ok(i.preview(now))
+    }
+    pub fn revoke_invitation(
+        &mut self,
+        s: &Session,
+        id: InviteId,
+        expected: u64,
+        now: u64,
+    ) -> Result<Preview, StoreError> {
+        let admin = self.invitation_admin(s, now);
+        let i = self
+            .invitations
+            .get_mut(&(s.household, id))
+            .ok_or(StoreError::Unavailable)?;
+        if !Self::fresh_invitation_session(s, now)
+            || (!admin && s.account != i.offer.recipient)
+            || i.revision != expected
+            || now < i.changed_at
+            || !matches!(i.state, State::Pending | State::Accepted)
+        {
+            return Err(StoreError::Unavailable);
+        }
+        for &index in &i.grants {
+            self.grants[index].revoked = true;
+        }
+        i.state = State::Revoked;
+        i.revision += 1;
+        i.changed_at = now;
+        Ok(i.preview(now))
     }
     fn allowed(&self, session: &Session, record: &Record, action: Action, now: u64) -> bool {
         self.memberships
