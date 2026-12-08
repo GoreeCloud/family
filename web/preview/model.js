@@ -87,6 +87,27 @@ function briefing({child="all",query="",day="2026-12-08"}={},source=fixtures,don
   upcoming:rows.filter(r=>future.has(r.day)&&(isSchedule(r)||openTask(r)))
  };
 }
-const api=Object.freeze({fixtures,select,related,KINDS,TITLES,validDay,shiftDay,weekDays,makeRecord,reviseRecord,visitPlan,addVisitStep,visitProgress,timeline,briefing});
+// Fictional graph projection. Scope filters are presentation only; the Rust engine
+// additionally enforces authorization. Only reciprocal links are considered.
+function graph({root,child="all",depth=2,limit=16}={},source=fixtures){
+ if(!Number.isInteger(depth)||depth<1||depth>3||!Number.isInteger(limit)||limit<1||limit>32)return null;
+ const visible=new Map(select({child,view:"home"},source).map(r=>[r.id,r]));
+ if(!visible.has(root))return null;
+ const neighbors=id=>[...new Set(visible.get(id).links)].filter(other=>other!==id&&visible.get(other)?.links.includes(id)).sort();
+ const seen=new Set([root]),queue=[{record:visible.get(root),distance:0}];
+ let truncated=false;
+ for(let i=0;i<queue.length;i++){
+  const node=queue[i];if(node.distance>=depth)continue;
+  for(const id of neighbors(node.record.id)){
+   if(seen.has(id))continue;
+   if(seen.size>=limit){truncated=true;continue;}
+   seen.add(id);queue.push({record:visible.get(id),distance:node.distance+1});
+  }
+ }
+ const edges=[];
+ for(const id of [...seen].sort())for(const other of neighbors(id))if(id<other&&seen.has(other))edges.push([id,other]);
+ return {nodes:queue,edges,truncated};
+}
+const api=Object.freeze({fixtures,select,related,KINDS,TITLES,validDay,shiftDay,weekDays,makeRecord,reviseRecord,visitPlan,addVisitStep,visitProgress,timeline,briefing,graph});
 if(typeof module==="object"&&module.exports)module.exports=api;else root.FamilyPreview=api;
 })(globalThis);

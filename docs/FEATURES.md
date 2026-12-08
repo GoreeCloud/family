@@ -25,3 +25,5 @@ Weekly calendar and fictional practice record creation/rescheduling candidate: s
 Fictional appointment preparation and follow-up workspace: three opt-in linked record templates, inherited child associations, reciprocal links, duplicate prevention, progress and date-difference review. 23 model tests passed; changed browser candidate not qualified. No real records or clinical recommendations.
 
 Life Timeline and daily Family Briefing fictional preview: type/child/search/date-order filters, deterministic reference date, grouped scheduled/due/overdue/note/upcoming projections, completion-aware tasks and linked appointment records. 33 model tests passed; browser interaction of changed candidate remains unqualified.
+
+Family Knowledge Graph: synthetic Rust typed graph request with bounded breadth-first traversal over authorized records, visible induced edges, distances and visible-only truncation; separately implemented fictional web graph explorer with explicit reciprocal links. 45 Rust tests and 40 web model tests passed. No live graph endpoint, PostgreSQL graph adapter, browser runtime qualification or actual records.

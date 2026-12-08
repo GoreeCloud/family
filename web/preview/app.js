@@ -2,7 +2,7 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const model=globalThis.FamilyPreview;
-const state={child:"all",view:"home",query:"",selected:null,done:new Set(),dark:false,weekStart:"2026-12-08",day:null,records:[...model.fixtures],sequence:1,editing:null,briefDay:"2026-12-08",timelineKind:"all",timelineOrder:"newest"};
+const state={child:"all",view:"home",query:"",selected:null,done:new Set(),dark:false,weekStart:"2026-12-08",day:null,records:[...model.fixtures],sequence:1,editing:null,briefDay:"2026-12-08",timelineKind:"all",timelineOrder:"newest",graphDepth:2};
 const headings={home:["Family overview","YOUR WEEK AT A GLANCE","Upcoming"],calendar:["Calendar","SCHEDULE","Appointments & events"],children:["Children","CHILD-SCOPED WORKSPACE","Life Timeline"],tasks:["Tasks","ACTION LIST","Things to do"],more:["More","PRIVATE WORKSPACE","Notes"]};
 const icons={Appointment:"✚",Event:"▦",Reminder:"◷",Task:"✓",Note:"≡"};
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
@@ -29,8 +29,23 @@ if(r.kind==="Appointment"){
  }
  plan.querySelector("h3").tabIndex=-1;detail.append(plan);
 }
-const related=model.related(r,state.child,state.records);
-if(related.length){detail.append(el("h3","related-heading","Related records"));for(const x of related)detail.append(el("p","related",x.kind+" · "+x.title));}
+const graph=model.graph({root:r.id,child:state.child,depth:state.graphDepth,limit:16},state.records);
+if(graph){
+ const section=el("section","knowledge-graph");section.append(el("h3","","Family Knowledge Graph"),el("p","muted","Explore explicitly linked fictional records in this child view."));
+ const label=el("label","graph-depth-label","Relationship depth");const depth=el("select","graph-depth");depth.id="graph-depth";
+ for(const n of [1,2,3]){const option=el("option","",n===1?"Direct links":n+" levels");option.value=String(n);depth.append(option);}
+ depth.value=String(state.graphDepth);depth.addEventListener("change",()=>{state.graphDepth=Number(depth.value);render();$("graph-depth")?.focus();});label.append(depth);section.append(label);
+ const other=graph.nodes.filter(n=>n.distance>0);
+ section.append(el("p","muted",other.length+" linked records · "+graph.edges.length+" visible connections"));
+ if(!other.length)section.append(el("p","muted","No linked records in this view."));
+ for(const node of other){
+  const b=el("button","graph-node");b.type="button";b.append(el("strong","",node.record.title),el("span","muted",node.record.kind+" · "+profileText(node.record)+" · "+(node.distance===1?"Direct":node.distance+" links away")));
+  b.addEventListener("click",()=>{state.view="home";state.query="";$("search").value="";state.selected=node.record.id;render();[...$("records").querySelectorAll("[data-record]")].find(x=>x.dataset.record===node.record.id)?.focus();});
+  section.append(b);
+ }
+ if(graph.truncated)section.append(el("p","muted","More visible connections exist. Explore another record to continue."));
+ detail.append(section);
+}
 }
 function renderCalendar(){
 const panel=$("calendar-strip");panel.hidden=state.view!=="calendar";if(panel.hidden)return;

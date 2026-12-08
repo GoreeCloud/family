@@ -1,5 +1,7 @@
 //! Transport-neutral synthetic API contract. No HTTP listener or production identity.
-use crate::repository::{RecordId, RecordView, Repository, StoreError, MAX_TITLE_BYTES};
+use crate::repository::{
+    GraphQuery, GraphView, RecordId, RecordView, Repository, StoreError, MAX_TITLE_BYTES,
+};
 use crate::{ProfileId, Session};
 
 pub const MAX_PAGE_SIZE: usize = 50;
@@ -17,6 +19,9 @@ pub struct Page {
 }
 
 pub enum Request {
+    Graph {
+        query: GraphQuery,
+    },
     Get {
         id: RecordId,
     },
@@ -36,6 +41,7 @@ pub enum Request {
     },
 }
 pub enum Response {
+    Graph(GraphView),
     Record(RecordView),
     Page(Page),
     Updated { revision: u64 },
@@ -52,6 +58,7 @@ pub enum ApiError {
 /// Future SQL implementation must bind parameters, not interpolate user input,
 /// and must preserve unavailable semantics for missing, denied and stale writes.
 pub trait ScopedStorage {
+    fn graph(&mut self, query: GraphQuery) -> Result<GraphView, ApiError>;
     fn get(&mut self, id: RecordId) -> Result<RecordView, ApiError>;
     fn list(&mut self, child: Option<ProfileId>, page: PageRequest) -> Result<Page, ApiError>;
     fn related(&mut self, id: RecordId, page: PageRequest) -> Result<Page, ApiError>;
@@ -76,6 +83,12 @@ fn validate_page(page: PageRequest) -> Result<(), ApiError> {
 /// Validation occurs before storage access. Public error mapping must be uniform.
 pub fn dispatch(storage: &mut impl ScopedStorage, request: Request) -> Result<Response, ApiError> {
     match request {
+        Request::Graph { query } => {
+            if !query.valid() {
+                return Err(ApiError::InvalidRequest);
+            }
+            storage.graph(query).map(Response::Graph)
+        }
         Request::Get { id } => storage.get(id).map(Response::Record),
         Request::List { child, page } => {
             validate_page(page)?;
@@ -149,6 +162,11 @@ impl<'a> FixtureAdapter<'a> {
     }
 }
 impl ScopedStorage for FixtureAdapter<'_> {
+    fn graph(&mut self, query: GraphQuery) -> Result<GraphView, ApiError> {
+        self.repository
+            .graph(self.session, query, self.now)
+            .map_err(unavailable)
+    }
     fn get(&mut self, id: RecordId) -> Result<RecordView, ApiError> {
         self.repository
             .get(self.session, id, self.now)
@@ -437,6 +455,9 @@ mod tests {
     fn invalid_input_never_calls_storage() {
         struct Unreachable;
         impl ScopedStorage for Unreachable {
+            fn graph(&mut self, _: GraphQuery) -> Result<GraphView, ApiError> {
+                panic!("storage called")
+            }
             fn get(&mut self, _: RecordId) -> Result<RecordView, ApiError> {
                 panic!("storage called")
             }
@@ -457,6 +478,22 @@ mod tests {
             }
         }
         let mut a = Unreachable;
+        for (depth, limit) in [(0, 1), (4, 1), (1, 0), (1, 33)] {
+            assert_eq!(
+                err(dispatch(
+                    &mut a,
+                    Request::Graph {
+                        query: GraphQuery {
+                            root: RecordId(1),
+                            child: None,
+                            depth,
+                            limit
+                        }
+                    }
+                )),
+                ApiError::InvalidRequest
+            );
+        }
         for limit in [0, 51, usize::MAX] {
             assert_eq!(
                 err(dispatch(
@@ -506,5 +543,124 @@ mod tests {
             .unwrap()),
             (vec![], None)
         );
+    }
+    fn graph_request(root: u128, child: Option<ProfileId>, depth: u8, limit: usize) -> Request {
+        Request::Graph {
+            query: GraphQuery {
+                root: RecordId(root),
+                child,
+                depth,
+                limit,
+            },
+        }
+    }
+    fn graph_result(response: Response) -> GraphView {
+        match response {
+            Response::Graph(g) => g,
+            _ => panic!("expected graph"),
+        }
+    }
+    fn graph_ids(g: &GraphView) -> Vec<(u128, u8)> {
+        g.nodes
+            .iter()
+            .map(|n| (n.record.id.0, n.distance))
+            .collect()
+    }
+    #[test]
+    fn graph_breadth_first_cycle_and_edges() {
+        let mut r = setup();
+        let s = session(A, H);
+        r.link(&s, RecordId(2), RecordId(3), 10).unwrap();
+        r.link(&s, RecordId(2), RecordId(4), 10).unwrap();
+        let mut a = FixtureAdapter::new(&mut r, &s, 10);
+        let g = graph_result(dispatch(&mut a, graph_request(1, None, 2, 32)).unwrap());
+        assert_eq!(graph_ids(&g), vec![(1, 0), (2, 1), (4, 1), (5, 1), (3, 2)]);
+        assert_eq!(g.edges.len(), 5);
+        assert!(!g.truncated);
+    }
+    #[test]
+    fn graph_hidden_bridge_does_not_reveal_visible_destination() {
+        let mut r = setup();
+        let s = session(A, H);
+        r.create(
+            &s,
+            NewRecord {
+                id: RecordId(6),
+                kind: RecordKind::Appointment,
+                scopes: vec![Scope::Child(C)],
+                title: "Fictional destination".into(),
+                due_at: None,
+            },
+            10,
+        )
+        .unwrap();
+        r.link(&s, RecordId(2), RecordId(6), 10).unwrap();
+        let restricted = session(B, H);
+        let mut a = FixtureAdapter::new(&mut r, &restricted, 10);
+        let g = graph_result(dispatch(&mut a, graph_request(1, None, 3, 32)).unwrap());
+        assert_eq!(graph_ids(&g), vec![(1, 0), (4, 1)]);
+        assert_eq!(g.edges, vec![(RecordId(1), RecordId(4))]);
+        assert!(!g.truncated);
+    }
+    #[test]
+    fn graph_child_filter_and_missing_root() {
+        let mut r = setup();
+        let s = session(A, H);
+        let mut a = FixtureAdapter::new(&mut r, &s, 10);
+        let g = graph_result(dispatch(&mut a, graph_request(1, Some(C), 3, 32)).unwrap());
+        assert_eq!(graph_ids(&g), vec![(1, 0), (4, 1)]);
+        for id in [2, 99] {
+            assert_eq!(
+                err(dispatch(&mut a, graph_request(id, Some(C), 3, 32))),
+                ApiError::Unavailable
+            );
+        }
+    }
+    #[test]
+    fn graph_node_cap_and_depth_are_distinct() {
+        let mut r = setup();
+        let s = session(A, H);
+        r.link(&s, RecordId(2), RecordId(3), 10).unwrap();
+        let mut a = FixtureAdapter::new(&mut r, &s, 10);
+        let g = graph_result(dispatch(&mut a, graph_request(1, None, 1, 4)).unwrap());
+        assert_eq!(g.nodes.len(), 4);
+        assert!(!g.truncated);
+        let g = graph_result(dispatch(&mut a, graph_request(1, None, 2, 2)).unwrap());
+        assert_eq!(graph_ids(&g), vec![(1, 0), (2, 1)]);
+        assert!(g.truncated);
+        assert_eq!(g.edges.len(), 1);
+    }
+    #[test]
+    fn graph_denied_root_expiry_and_tenant() {
+        let mut r = setup();
+        let s = session(B, H);
+        let mut a = FixtureAdapter::new(&mut r, &s, 10);
+        for id in [2, 3, 99] {
+            assert_eq!(
+                err(dispatch(&mut a, graph_request(id, None, 2, 32))),
+                ApiError::Unavailable
+            );
+        }
+        let s = session(A, H2);
+        let mut a = FixtureAdapter::new(&mut r, &s, 10);
+        assert_eq!(
+            err(dispatch(&mut a, graph_request(1, None, 2, 32))),
+            ApiError::Unavailable
+        );
+        let s = session(A, H);
+        let mut a = FixtureAdapter::new(&mut r, &s, 100);
+        assert_eq!(
+            err(dispatch(&mut a, graph_request(1, None, 2, 32))),
+            ApiError::Unavailable
+        );
+    }
+    #[test]
+    fn graph_hidden_neighbors_do_not_signal_truncation() {
+        let mut r = setup();
+        let s = session(B, H);
+        let mut a = FixtureAdapter::new(&mut r, &s, 10);
+        let g = graph_result(dispatch(&mut a, graph_request(1, None, 3, 2)).unwrap());
+        assert_eq!(g.nodes.len(), 2);
+        assert!(!g.truncated);
     }
 }

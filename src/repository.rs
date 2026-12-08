@@ -3,7 +3,7 @@ use crate::{
     authorize, AccountId, Action, DataClass, Decision, Grant, HouseholdId, ProfileId, Scope,
     Session, Target,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct RecordId(pub u128);
@@ -59,6 +59,34 @@ pub enum StoreError {
 }
 pub const MAX_RECORDS: usize = 256;
 pub const MAX_TITLE_BYTES: usize = 240;
+
+pub const MAX_GRAPH_DEPTH: u8 = 3;
+pub const MAX_GRAPH_NODES: usize = 32;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GraphQuery {
+    pub root: RecordId,
+    pub child: Option<ProfileId>,
+    pub depth: u8,
+    pub limit: usize,
+}
+impl GraphQuery {
+    pub fn valid(self) -> bool {
+        (1..=MAX_GRAPH_DEPTH).contains(&self.depth) && (1..=MAX_GRAPH_NODES).contains(&self.limit)
+    }
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GraphNode {
+    pub record: RecordView,
+    pub distance: u8,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GraphView {
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<(RecordId, RecordId)>,
+    /// Additional visible nodes within the requested depth were omitted by the node cap.
+    pub truncated: bool,
+}
 
 pub struct NewRecord {
     pub id: RecordId,
@@ -248,6 +276,75 @@ impl Repository {
         }
         self.links.insert(key);
         Ok(())
+    }
+    /// Bounded breadth-first graph over records readable by this fixture session.
+    /// A hidden or child-filtered record is never a traversal bridge.
+    pub fn graph(
+        &self,
+        session: &Session,
+        query: GraphQuery,
+        now: u64,
+    ) -> Result<GraphView, StoreError> {
+        if !query.valid() {
+            return Err(StoreError::Invalid);
+        }
+        let visible: BTreeMap<_, _> = self
+            .list(session, query.child, now)
+            .into_iter()
+            .map(|record| (record.id, record))
+            .collect();
+        if !visible.contains_key(&query.root) {
+            return Err(StoreError::Unavailable);
+        }
+        let mut adjacency: BTreeMap<RecordId, BTreeSet<RecordId>> = BTreeMap::new();
+        for &(household, a, b) in &self.links {
+            if household == session.household
+                && visible.contains_key(&a)
+                && visible.contains_key(&b)
+            {
+                adjacency.entry(a).or_default().insert(b);
+                adjacency.entry(b).or_default().insert(a);
+            }
+        }
+        let mut seen = BTreeSet::from([query.root]);
+        let mut queue = VecDeque::from([(query.root, 0)]);
+        let mut nodes = Vec::new();
+        let mut truncated = false;
+        while let Some((id, distance)) = queue.pop_front() {
+            nodes.push(GraphNode {
+                record: visible[&id].clone(),
+                distance,
+            });
+            if distance >= query.depth {
+                continue;
+            }
+            if let Some(neighbors) = adjacency.get(&id) {
+                for &other in neighbors {
+                    if seen.contains(&other) {
+                        continue;
+                    }
+                    if seen.len() >= query.limit {
+                        truncated = true;
+                        continue;
+                    }
+                    seen.insert(other);
+                    queue.push_back((other, distance + 1));
+                }
+            }
+        }
+        let edges = self
+            .links
+            .iter()
+            .filter_map(|&(household, a, b)| {
+                (household == session.household && seen.contains(&a) && seen.contains(&b))
+                    .then_some((a, b))
+            })
+            .collect();
+        Ok(GraphView {
+            nodes,
+            edges,
+            truncated,
+        })
     }
     pub fn related(
         &self,
