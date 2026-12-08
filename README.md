@@ -12,5 +12,6 @@ Status: experimental synthetic Rust authorization and record repository foundati
 - [Security foundation](docs/SECURITY-FOUNDATION.md)
 - [Development checks](docs/DEVELOPMENT.md)
 - [PostgreSQL synthetic contract](storage/postgres/README.md)
+- [Typed API contract](docs/API-CONTRACT.md)
 
 Original Family software and covered project documentation are licensed under GNU Affero General Public License version 3 or, at your option, any later version (AGPL-3.0-or-later). See [LICENSE](LICENSE). Third-party components retain applicable licenses; personal data and trademarks are not licensed by implication.

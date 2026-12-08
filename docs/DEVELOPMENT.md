@@ -7,3 +7,5 @@ Hosted CI uses a pinned checkout action, Rust 1.85.0 with rustfmt and clippy, of
 For isolated database contract testing, see storage/postgres/README.md. No production database access is required. The initial 26-check run passed on PostgreSQL 18.7; tested schema/seed/runner hashes are recorded in the project execution receipt.
 
 The subsequent hardening fixture passed 35 checks against the same PostgreSQL 18.7 image, including concurrent permission revocation. The fixture remains isolated and separate from hosted Rust CI.
+
+Driver-facing SQL page functions and typed Rust dispatch: 39 Rust tests, 47 PostgreSQL fixture checks. Dependency admission remains blocked; see API-CONTRACT.md.

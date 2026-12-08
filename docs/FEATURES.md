@@ -15,3 +15,5 @@ No clinical diagnosis, medication decisions, default location tracking, public c
 A separate PostgreSQL 18.7 synthetic contract passed 35 checks on a disposable local-image container: tenant/profile/class grant filtering, restricted update, concurrent revision conflict, revocation/expiry and logical dump/restore. Not wired into Rust or a production service.
 
 Database hardening: dedicated non-login, non-superuser schema/function owner, constrained grant profile references, deferred nonempty child association constraints, serialized household authorization mutations and protected READ COMMITTED updates, including a waiting-writer revocation test. Still synthetic; long-lived read snapshots, application authentication and adapter remain unqualified.
+
+Typed transport-neutral synthetic API: get/list/related/update, validated paging, uniform unavailable mapping, revision-only update receipt, fixture adapter. 39 Rust tests and 47 separate PostgreSQL checks passed. No HTTP or Rust database connection.

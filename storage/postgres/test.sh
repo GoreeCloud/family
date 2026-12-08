@@ -55,6 +55,19 @@ denied non_read_committed "$a" "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT fa
 check child_association_filtered 1 "$b" 'SELECT count(*) FROM family.record_children'
 check related_hidden 0 "$b" 'SELECT count(*) FROM family.links'
 check owner_link_visible 1 "$a" 'SELECT count(*) FROM family.links'
+check page_lookahead 2 "$a" "SELECT count(*) FROM family.record_page('$h1',NULL,NULL,1)"
+check page_cursor 1 "$a" "SELECT count(*) FROM family.record_page('$h1',NULL,'00000000-0000-0000-0000-000000000103',1)"
+check page_child_filter 2 "$a" "SELECT count(*) FROM family.record_page('$h1','00000000-0000-0000-0000-000000000011',NULL,50)"
+check page_hidden_no_lookahead 1 "$b" "SELECT count(*) FROM family.record_page('$h1',NULL,NULL,1)"
+check page_shared_hidden 1 "$b" "SELECT count(*) FROM family.record_page('$h1','00000000-0000-0000-0000-000000000011',NULL,50)"
+check page_scope_array 1 "$b" "SELECT cardinality(profile_ids) FROM family.record_page('$h1',NULL,NULL,1)"
+check page_invalid_limit 0 "$a" "SELECT count(*) FROM family.record_page('$h1',NULL,NULL,2147483647)"
+check page_cross_household 0 "$a" "SELECT count(*) FROM family.record_page('$h2',NULL,NULL,50)"
+check related_page_owner 1 "$a" "SELECT count(*) FROM family.related_page('$h1','$r1',NULL,50)"
+check related_page_hidden 0 "$b" "SELECT count(*) FROM family.related_page('$h1','$r1',NULL,50)"
+check related_page_denied_origin 0 "$b" "SELECT count(*) FROM family.related_page('$h1','$r2',NULL,50)"
+check prepared_parameters 1 "$b" "PREPARE fixture_page(uuid,uuid,uuid,integer) AS SELECT count(*) FROM family.record_page(\$1,\$2,\$3,\$4); EXECUTE fixture_page('$h1',NULL,NULL,50)"
+
 denied direct_update_forbidden "$a" "UPDATE family.records SET title='Blocked'" 42501
 denied grant_table_private "$b" 'SELECT * FROM family.grants' 42501
 denied cross_household_child_fk "$admin" "INSERT INTO family.record_children(household_id,record_id,profile_id) VALUES ('$h1','$r1','$p3')" 23503

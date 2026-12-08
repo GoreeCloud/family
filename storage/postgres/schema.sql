@@ -168,4 +168,37 @@ REVOKE ALL ON FUNCTION family.update_record(uuid,uuid,bigint,text,timestamptz) F
 GRANT USAGE ON SCHEMA family TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
 GRANT SELECT ON family.records,family.record_children,family.links TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
 GRANT EXECUTE ON FUNCTION family.can_access(uuid,uuid,text),family.update_record(uuid,uuid,bigint,text,timestamptz) TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
+-- Invoker functions keep existing row policies active; no principal overrides.
+-- Return at most page_size+1 visible records for continuation detection.
+CREATE FUNCTION family.record_page(h uuid, child uuid, after_id uuid, page_size integer)
+RETURNS TABLE(id uuid,kind text,scope_kind text,profile_ids uuid[],revision bigint,title text,due_at timestamptz)
+LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,family AS $$
+ SELECT r.id,r.kind,r.scope_kind,
+ ARRAY(SELECT c.profile_id FROM family.record_children c
+       WHERE c.household_id=r.household_id AND c.record_id=r.id ORDER BY c.profile_id),
+ r.revision,r.title,r.due_at
+ FROM family.records r
+ WHERE r.household_id=h AND (after_id IS NULL OR r.id>after_id)
+ AND (child IS NULL OR EXISTS(SELECT 1 FROM family.record_children c
+      WHERE c.household_id=r.household_id AND c.record_id=r.id AND c.profile_id=child))
+ AND page_size BETWEEN 1 AND 50
+ ORDER BY r.id LIMIT CASE WHEN page_size BETWEEN 1 AND 50 THEN page_size+1 ELSE 0 END;
+$$;
+CREATE FUNCTION family.related_page(h uuid, source_id uuid, after_id uuid, page_size integer)
+RETURNS TABLE(id uuid,kind text,scope_kind text,profile_ids uuid[],revision bigint,title text,due_at timestamptz)
+LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,family AS $$
+ SELECT r.id,r.kind,r.scope_kind,
+ ARRAY(SELECT c.profile_id FROM family.record_children c
+       WHERE c.household_id=r.household_id AND c.record_id=r.id ORDER BY c.profile_id),
+ r.revision,r.title,r.due_at
+ FROM family.records r
+ WHERE r.household_id=h AND (after_id IS NULL OR r.id>after_id)
+ AND EXISTS(SELECT 1 FROM family.links l WHERE l.household_id=h
+   AND ((l.a=source_id AND l.b=r.id) OR (l.b=source_id AND l.a=r.id)))
+ AND page_size BETWEEN 1 AND 50
+ ORDER BY r.id LIMIT CASE WHEN page_size BETWEEN 1 AND 50 THEN page_size+1 ELSE 0 END;
+$$;
+REVOKE ALL ON FUNCTION family.record_page(uuid,uuid,uuid,integer),family.related_page(uuid,uuid,uuid,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION family.record_page(uuid,uuid,uuid,integer),family.related_page(uuid,uuid,uuid,integer)
+ TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
 COMMIT;
