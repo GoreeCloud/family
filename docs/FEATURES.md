@@ -11,3 +11,5 @@ Experimental, synthetic Rust policy evaluator: explicit household/child scope, p
 - Optional consent-scoped integrations, FHIR/CalDAV/iCalendar import/export, reviewed AI assistance and offline sync subject to qualification.
 
 No clinical diagnosis, medication decisions, default location tracking, public child profiles or external AI processing of sensitive records by default.
+
+A separate PostgreSQL 18.7 synthetic contract passed 26 checks on a disposable local-image container: tenant/profile/class grant filtering, restricted update, concurrent revision conflict, revocation/expiry and logical dump/restore. Not wired into Rust or a production service.
