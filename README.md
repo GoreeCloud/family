@@ -4,10 +4,12 @@
 
 A planned open-source, local-first, self-hosted family organizer and personal records platform. Family profiles, calendars, tasks, reminders, notes, personal health and injury histories, identity and document vaults, and life timelines. The intended clients are an installable web application and native Android.
 
-Status: documentation baseline only. No functional software, deployment, or security certification is claimed. Do not use this repository to store actual personal or medical records.
+Status: experimental synthetic Rust authorization foundation (0.1.0-dev). No production authentication, storage, service, UI, deployment, or security certification. Do not use this repository to store actual personal or medical records.
 
 - [Roadmap](docs/ROADMAP.md)
 - [Features](docs/FEATURES.md)
 - [Objectives](docs/OBJECTIVES.md)
+- [Security foundation](docs/SECURITY-FOUNDATION.md)
+- [Development checks](docs/DEVELOPMENT.md)
 
 Original Family software and covered project documentation are licensed under GNU Affero General Public License version 3 or, at your option, any later version (AGPL-3.0-or-later). See [LICENSE](LICENSE). Third-party components retain applicable licenses; personal data and trademarks are not licensed by implication.

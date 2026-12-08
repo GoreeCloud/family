@@ -1,7 +1,7 @@
 # Features
 
 ## Implemented
-No functional features verified; this is a documentation-only baseline.
+Experimental, synthetic Rust policy evaluator: explicit household/child scope, per-class and per-action grants, all-linked-child authorization, expiry/revocation, recent step-up for identity/export, constant redacted notification previews. No production authorization or end-user workflow. See SECURITY-FOUNDATION.md.
 
 ## Planned
 - Household and child profiles, family-wide and individual dashboards, calendar and agenda, recurring appointments/events, tasks, reminders and notes.
