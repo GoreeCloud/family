@@ -92,7 +92,7 @@ pub trait ScopedStorage {
     ) -> Result<u64, ApiError>;
 }
 
-fn validate_page(page: PageRequest) -> Result<(), ApiError> {
+pub(crate) fn validate_page(page: PageRequest) -> Result<(), ApiError> {
     if (1..=MAX_PAGE_SIZE).contains(&page.limit) {
         Ok(())
     } else {
@@ -100,7 +100,7 @@ fn validate_page(page: PageRequest) -> Result<(), ApiError> {
     }
 }
 
-fn validate_content(title: &str, due_at: Option<u64>) -> Result<(), ApiError> {
+pub(crate) fn validate_content(title: &str, due_at: Option<u64>) -> Result<(), ApiError> {
     if title.trim().is_empty()
         || title.len() > MAX_TITLE_BYTES
         || title.chars().any(char::is_control)
@@ -110,7 +110,7 @@ fn validate_content(title: &str, due_at: Option<u64>) -> Result<(), ApiError> {
     }
     Ok(())
 }
-fn normalize_create(mut input: CreateRecord) -> Result<CreateRecord, ApiError> {
+pub(crate) fn normalize_create(mut input: CreateRecord) -> Result<CreateRecord, ApiError> {
     validate_content(&input.title, input.due_at)?;
     if let CreateScope::Children(ref mut ids) = input.scope {
         if ids.is_empty()

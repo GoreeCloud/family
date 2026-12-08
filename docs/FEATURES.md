@@ -41,3 +41,5 @@ Typed creation: 79 Rust tests (7 added), shared content validation, explicit can
 PostgreSQL Knowledge Graph fixture: 97 isolated database checks (27 added) verify bounded visible traversal, hidden bridges, cycles, shortest paths, scopes and visible truncation after restoration. No direct Rust database adapter or production graph endpoint.
 
 Storage response contract: 86 Rust tests (7 added) validate decoded rows, page shape, mutation receipts and edge endpoints. Targeted cached dependency checksum and advisory review documented; driver remains unadmitted.
+
+Validated storage bridge and graph response decoder: 99 Rust tests, including 13 additional contract checks. Six operations connected to a driver-neutral test double with pre-I/O validation and generic failures. Real driver not admitted; prior PostgreSQL 97 unchanged.

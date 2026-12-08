@@ -1,9 +1,11 @@
 //! Driver-neutral validation of decoded PostgreSQL fixture records.
 //! No connection, SQL execution, JSON parser, or authentication implementation.
 use crate::api::{ApiError, MAX_DUE_TIMESTAMP, MAX_PAGE_SIZE, MAX_REVISION};
-use crate::repository::{RecordId, RecordKind, RecordView, MAX_TITLE_BYTES};
+use crate::repository::{
+    GraphNode, GraphQuery, GraphView, RecordId, RecordKind, RecordView, MAX_TITLE_BYTES,
+};
 use crate::{ProfileId, Scope};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Values supplied by a future typed database driver, never by a client.
 /// All malformed backend values fail closed without echoing their contents.
@@ -130,6 +132,92 @@ pub fn validate_edges(nodes: &[RecordId], edges: &[(RecordId, RecordId)]) -> Res
     }
     Ok(())
 }
+/// A graph projected by the database driver, not a client request.
+pub struct DecodedGraph {
+    pub nodes: Vec<(DecodedRow, i64)>,
+    pub edges: Vec<(RecordId, RecordId)>,
+    pub truncated: bool,
+}
+/// Reject wrong IDs even when the returned record is otherwise well formed.
+pub fn decode_get(id: RecordId, row: Option<DecodedRow>) -> Result<RecordView, ApiError> {
+    let record = decode_record(row.ok_or(ApiError::Unavailable)?)?;
+    if record.id != id {
+        return Err(ApiError::BackendUnavailable);
+    }
+    Ok(record)
+}
+/// Recompute the breadth-first traversal over the returned induced graph.
+/// This verifies structural integrity, not the truth/completeness of the
+/// database's authorization decisions or omitted-neighbor claims.
+pub fn decode_graph(
+    query: GraphQuery,
+    response: Option<DecodedGraph>,
+) -> Result<GraphView, ApiError> {
+    if !query.valid() {
+        return Err(ApiError::InvalidRequest);
+    }
+    let raw = response.ok_or(ApiError::Unavailable)?;
+    let bad = ApiError::BackendUnavailable;
+    let count = raw.nodes.len();
+    if count == 0
+        || count > query.limit
+        || raw.edges.len() > count * (count - 1) / 2
+        || (raw.truncated && count != query.limit)
+    {
+        return Err(bad);
+    }
+    let mut nodes = Vec::with_capacity(count);
+    for (row, distance) in raw.nodes {
+        let record = decode_record(row)?;
+        if !(0..=i64::from(query.depth)).contains(&distance)
+            || query
+                .child
+                .is_some_and(|c| !record.scopes.contains(&Scope::Child(c)))
+        {
+            return Err(bad);
+        }
+        nodes.push(GraphNode {
+            record,
+            distance: distance as u8,
+        });
+    }
+    if nodes[0].record.id != query.root || nodes[0].distance != 0 {
+        return Err(bad);
+    }
+    let ids: Vec<_> = nodes.iter().map(|n| n.record.id).collect();
+    validate_edges(&ids, &raw.edges)?;
+    let mut adjacency: BTreeMap<RecordId, BTreeSet<RecordId>> = BTreeMap::new();
+    for &(a, b) in &raw.edges {
+        adjacency.entry(a).or_default().insert(b);
+        adjacency.entry(b).or_default().insert(a);
+    }
+    let mut seen = BTreeSet::from([query.root]);
+    let mut queue = VecDeque::from([(query.root, 0u8)]);
+    for node in &nodes {
+        let (id, distance) = queue.pop_front().ok_or(bad)?;
+        if node.record.id != id || node.distance != distance {
+            return Err(bad);
+        }
+        if distance < query.depth {
+            if let Some(neighbors) = adjacency.get(&id) {
+                for &other in neighbors {
+                    if seen.insert(other) {
+                        queue.push_back((other, distance + 1));
+                    }
+                }
+            }
+        }
+    }
+    if !queue.is_empty() {
+        return Err(bad);
+    }
+    Ok(GraphView {
+        nodes,
+        edges: raw.edges,
+        truncated: raw.truncated,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,5 +344,97 @@ mod tests {
             assert!(validate_edges(&[a, b], &edges).is_err());
         }
         assert!(validate_edges(&[a, a], &[]).is_err());
+    }
+    fn query(limit: usize) -> GraphQuery {
+        GraphQuery {
+            root: RecordId(1),
+            child: Some(ProfileId(10)),
+            depth: 3,
+            limit,
+        }
+    }
+    fn graph() -> DecodedGraph {
+        DecodedGraph {
+            nodes: vec![(row(1), 0), (row(2), 1), (row(3), 2)],
+            edges: vec![(RecordId(1), RecordId(2)), (RecordId(2), RecordId(3))],
+            truncated: false,
+        }
+    }
+    #[test]
+    fn graph_decodes_valid_bfs() {
+        let g = decode_graph(query(3), Some(graph())).unwrap();
+        assert_eq!(g.nodes.len(), 3);
+        assert_eq!(g.nodes[2].distance, 2);
+        let mut g = graph();
+        g.truncated = true;
+        assert!(decode_graph(query(3), Some(g)).is_ok());
+    }
+    #[test]
+    fn graph_unavailable_and_invalid_query() {
+        assert_eq!(
+            decode_graph(query(3), None).err(),
+            Some(ApiError::Unavailable)
+        );
+        assert_eq!(
+            decode_graph(query(33), Some(graph())).err(),
+            Some(ApiError::InvalidRequest)
+        );
+    }
+    #[test]
+    fn graph_rejects_root_scope_and_distance() {
+        let mut g = graph();
+        g.nodes[0].0.id = 9;
+        assert!(decode_graph(query(3), Some(g)).is_err());
+        let mut g = graph();
+        g.nodes[2].0.profile_ids = vec![11];
+        assert!(decode_graph(query(3), Some(g)).is_err());
+        let mut g = graph();
+        g.nodes[2].1 = -1;
+        assert!(decode_graph(query(3), Some(g)).is_err());
+        let mut g = graph();
+        g.nodes[2].1 = 1;
+        assert!(decode_graph(query(3), Some(g)).is_err());
+    }
+    #[test]
+    fn graph_rejects_disconnected_duplicate_and_excess() {
+        let mut g = graph();
+        g.edges.pop();
+        assert!(decode_graph(query(3), Some(g)).is_err());
+        let mut g = graph();
+        g.nodes[2].0.id = 2;
+        assert!(decode_graph(query(3), Some(g)).is_err());
+        assert!(decode_graph(query(2), Some(graph())).is_err());
+    }
+    #[test]
+    fn graph_rejects_forged_shortest_path_and_order() {
+        let mut g = graph();
+        g.edges.insert(1, (RecordId(1), RecordId(3)));
+        assert!(decode_graph(query(3), Some(g)).is_err());
+        let mut g = graph();
+        g.edges.insert(1, (RecordId(1), RecordId(3)));
+        g.nodes[2].1 = 1;
+        g.nodes.swap(1, 2);
+        assert!(decode_graph(query(3), Some(g)).is_err());
+    }
+    #[test]
+    fn graph_rejects_inconsistent_truncation() {
+        let mut g = graph();
+        g.truncated = true;
+        assert!(decode_graph(query(4), Some(g)).is_err());
+    }
+    #[test]
+    fn get_rejects_unexpected_identity() {
+        assert_eq!(
+            decode_get(RecordId(1), None).err(),
+            Some(ApiError::Unavailable)
+        );
+        assert_eq!(
+            decode_get(RecordId(1), Some(row(2))).err(),
+            Some(ApiError::BackendUnavailable)
+        );
+        assert_eq!(
+            decode_get(RecordId(1), Some(row(1))).unwrap().id,
+            RecordId(1)
+        );
     }
 }
