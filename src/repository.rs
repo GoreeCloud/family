@@ -202,6 +202,22 @@ impl Repository {
         self.records.insert(key, record);
         Ok(view)
     }
+    /// Single-child, revision-bound transfer eligibility; no record content returned.
+    pub(crate) fn transfer_eligible(
+        &self,
+        session: &Session,
+        id: RecordId,
+        child: ProfileId,
+        revision: u64,
+        now: u64,
+    ) -> bool {
+        self.resolve(session, id, Action::Read, now)
+            .is_ok_and(|record| {
+                record.view.scopes.as_slice() == [Scope::Child(child)]
+                    && record.view.revision == revision
+                    && self.allowed(session, record, Action::Export, now)
+            })
+    }
     pub fn get(&self, session: &Session, id: RecordId, now: u64) -> Result<RecordView, StoreError> {
         Ok(self.resolve(session, id, Action::Read, now)?.view.clone())
     }

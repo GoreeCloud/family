@@ -5,6 +5,7 @@ pub mod api;
 pub mod emergency;
 pub mod inbox;
 pub mod repository;
+pub mod transfer;
 
 use std::collections::BTreeSet;
 
