@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod api;
+pub mod collaboration;
 pub mod emergency;
 pub mod inbox;
 pub mod repository;

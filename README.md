@@ -16,3 +16,6 @@ Status: experimental synthetic Rust authorization and record repository foundati
 - [Fictional dashboard preview](web/preview/README.md)
 
 Original Family software and covered project documentation are licensed under GNU Affero General Public License version 3 or, at your option, any later version (AGPL-3.0-or-later). See [LICENSE](LICENSE). Third-party components retain applicable licenses; personal data and trademarks are not licensed by implication.
+
+## Private family collaboration
+Family will support separately authenticated household collaborators, explicitly scoped shared editing, conflict review, shared tasks, comments and consent-controlled synchronization. See [collaboration design and synthetic milestone](docs/COLLABORATION.md). No deployed multi-user service yet.

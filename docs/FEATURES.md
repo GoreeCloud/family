@@ -51,3 +51,5 @@ Statement-consistent PostgreSQL read policy: 129 checks (13 added), with gated c
 Bounded request lifecycle: process-local admission, per-account and total limits, trusted fixture binding checks, monotonic deadline checks, one-shot connection disposal and distinct uncertain-write outcome. 109 Rust tests (10 added), no actual pool, driver, network or authentication.
 
 Driver qualification milestone: isolated postgres 0.19.15 compiled on installed Rust 1.99.1 and constructed synthetic configuration. Active core stays dependency-free; no live adapter or database connectivity. Evidence and inactive candidate lock recorded.
+
+Private multi-user collaboration: synthetic revision-bound field editing, scoped metadata history (32 entries), simultaneous-editor conflict regression, explicit no-op and conflict outcomes. 118 Rust tests (9 added). Invitations, task assignment, comments, proposals, notifications, offline synchronization, actual PostgreSQL persistence and collaboration UI remain planned; see COLLABORATION.md.

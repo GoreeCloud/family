@@ -1,4 +1,7 @@
 //! Bounded synthetic repository, not a production persistence or authentication boundary.
+use crate::collaboration::{
+    Change, ChangeHistory, ChangeKind, EditOutcome, EditPatch, MAX_CHANGE_HISTORY,
+};
 use crate::{
     authorize, AccountId, Action, DataClass, Decision, Grant, HouseholdId, ProfileId, Scope,
     Session, Target,
@@ -39,6 +42,7 @@ pub struct RecordView {
 struct Record {
     household: HouseholdId,
     view: RecordView,
+    changes: VecDeque<Change>,
 }
 impl Record {
     fn target(&self) -> Target {
@@ -164,6 +168,12 @@ impl Repository {
         }
         let record = Record {
             household: session.household,
+            changes: VecDeque::from([Change {
+                revision: 1,
+                actor: session.account,
+                at: now,
+                kind: ChangeKind::Created,
+            }]),
             view: RecordView {
                 id: input.id,
                 kind: input.kind,
@@ -256,10 +266,81 @@ impl Repository {
             .records
             .get_mut(&(session.household, id))
             .ok_or(StoreError::Unavailable)?;
+        let change = Change {
+            revision,
+            actor: session.account,
+            at: now,
+            kind: ChangeKind::Edited {
+                title: record.view.title != title,
+                due_at: record.view.due_at != due_at,
+            },
+        };
+        if record.changes.len() >= MAX_CHANGE_HISTORY {
+            record.changes.pop_front();
+        }
+        record.changes.push_back(change);
         record.view.title = title;
         record.view.due_at = due_at;
         record.view.revision = revision;
         Ok(record.view.clone())
+    }
+    /// Current read AND write grants are required for actor metadata.
+    pub fn change_history(
+        &self,
+        session: &Session,
+        id: RecordId,
+        now: u64,
+    ) -> Result<ChangeHistory, StoreError> {
+        let record = self.resolve(session, id, Action::Read, now)?;
+        if !self.allowed(session, record, Action::Write, now) {
+            return Err(StoreError::Unavailable);
+        }
+        Ok(ChangeHistory {
+            older_changes_omitted: record.changes.front().is_some_and(|c| c.revision > 1),
+            changes: record.changes.iter().copied().collect(),
+        })
+    }
+    /// Explicit field patch with optimistic concurrency. No hidden-field merge,
+    /// automatic overwrite, scope change, or client-supplied editor identity.
+    pub fn collaborative_edit(
+        &mut self,
+        session: &Session,
+        patch: EditPatch,
+        now: u64,
+    ) -> Result<EditOutcome, StoreError> {
+        if patch.expected_revision == 0
+            || patch.expected_revision > crate::api::MAX_REVISION
+            || (patch.title.is_none() && patch.due_at.is_none())
+            || patch.title.as_ref().is_some_and(|t| !Self::valid_title(t))
+            || patch
+                .due_at
+                .flatten()
+                .is_some_and(|t| t > crate::api::MAX_DUE_TIMESTAMP)
+        {
+            return Err(StoreError::Invalid);
+        }
+        let record = self.resolve(session, patch.id, Action::Read, now)?;
+        if !self.allowed(session, record, Action::Write, now) {
+            return Err(StoreError::Unavailable);
+        }
+        let current = record.view.revision;
+        if current != patch.expected_revision {
+            return Ok(EditOutcome::Conflict {
+                current_revision: current,
+            });
+        }
+        let title = patch.title.unwrap_or_else(|| record.view.title.clone());
+        let due_at = patch.due_at.unwrap_or(record.view.due_at);
+        if title == record.view.title && due_at == record.view.due_at {
+            return Ok(EditOutcome::Unchanged { revision: current });
+        }
+        if current >= crate::api::MAX_REVISION {
+            return Err(StoreError::Unavailable);
+        }
+        let updated = self.update(session, patch.id, current, title, due_at, now)?;
+        Ok(EditOutcome::Updated {
+            revision: updated.revision,
+        })
     }
     pub fn link(
         &mut self,
