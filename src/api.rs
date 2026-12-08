@@ -125,6 +125,30 @@ pub(crate) fn normalize_create(mut input: CreateRecord) -> Result<CreateRecord, 
     Ok(input)
 }
 
+/// Validate and normalize before acquiring a database connection.
+pub(crate) fn prepare_request(request: Request) -> Result<Request, ApiError> {
+    match request {
+        Request::Create(input) => normalize_create(input).map(Request::Create),
+        Request::Graph { query } if !query.valid() => Err(ApiError::InvalidRequest),
+        Request::List { page, .. } | Request::Related { page, .. } => {
+            validate_page(page)?;
+            Ok(request)
+        }
+        Request::Update {
+            expected_revision,
+            ref title,
+            due_at,
+            ..
+        } => {
+            if expected_revision == 0 || expected_revision > MAX_REVISION {
+                return Err(ApiError::InvalidRequest);
+            }
+            validate_content(title, due_at)?;
+            Ok(request)
+        }
+        other => Ok(other),
+    }
+}
 /// The adapter must already be bound to a trusted, current request context.
 /// Validation occurs before storage access. Public error mapping must be uniform.
 pub fn dispatch(storage: &mut impl ScopedStorage, request: Request) -> Result<Response, ApiError> {

@@ -47,3 +47,5 @@ Validated storage bridge and graph response decoder: 99 Rust tests, including 13
 Related-result database contract: 116 PostgreSQL checks (19 added), distinguishing unavailable origins from visible empty pages while preserving row-level security and bounded pagination. Driver admission and live integration remain outstanding.
 
 Statement-consistent PostgreSQL read policy: 129 checks (13 added), with gated concurrent revocation, subsequent read denial and statement-time expiry consistency. Private write helper, READ COMMITTED restriction, existing write race preserved. Production timeouts and driver integration remain outstanding.
+
+Bounded request lifecycle: process-local admission, per-account and total limits, trusted fixture binding checks, monotonic deadline checks, one-shot connection disposal and distinct uncertain-write outcome. 109 Rust tests (10 added), no actual pool, driver, network or authentication.
