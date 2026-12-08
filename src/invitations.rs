@@ -49,6 +49,15 @@ pub struct Preview {
     pub offer_expires: u64,
     pub access_expires: u64,
 }
+/// Minimal impact projection for the issuing administrator only. No titles,
+/// old values, counts of hidden records or unrelated recipient permissions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AccessImpact {
+    pub id: crate::repository::RecordId,
+    pub kind: crate::repository::RecordKind,
+    pub revision: u64,
+    pub permission: Permission,
+}
 pub(crate) struct Invitation {
     pub household: HouseholdId,
     pub issuer: AccountId,
@@ -386,5 +395,188 @@ mod tests {
         assert!(r.get(&session(B, 11), RecordId(1), 11).is_ok());
         r.revoke_invitation(&session(B, 12), I, 2, 12).unwrap();
         assert!(r.get(&session(B, 12), RecordId(1), 12).is_err());
+    }
+    #[test]
+    fn preview_excludes_unselected_and_shared_child_records() {
+        let mut r = setup(true);
+        r.create(
+            &session(A, 10),
+            NewRecord {
+                id: RecordId(3),
+                kind: RecordKind::Appointment,
+                scopes: vec![Scope::Child(C), Scope::Child(D)],
+                title: "Synthetic shared fixture".into(),
+                due_at: None,
+            },
+            10,
+        )
+        .unwrap();
+        r.offer_invitation(&session(A, 10), offer(Permission::Edit), true, 10)
+            .unwrap();
+        let impact = r.privacy_preview(&session(A, 11), I, 11).unwrap();
+        assert_eq!(
+            impact,
+            vec![AccessImpact {
+                id: RecordId(1),
+                kind: RecordKind::Appointment,
+                revision: 1,
+                permission: Permission::Edit
+            }]
+        );
+        assert!(r.privacy_preview(&session(B, 11), I, 11).is_err());
+        assert!(r.get(&session(B, 11), RecordId(1), 11).is_err());
+        assert!(r.get(&session(B, 11), RecordId(2), 11).is_ok());
+        r.accept_invitation(&session(B, 12), I, 1, true, 12)
+            .unwrap();
+        // Independent grants and the pass cannot combine incomplete scopes.
+        assert!(r.get(&session(B, 12), RecordId(3), 12).is_err());
+        assert!(r.privacy_preview(&session(A, 12), I, 12).is_err());
+    }
+    #[test]
+    fn preview_mixed_permissions_on_shared_record() {
+        let mut r = setup(true);
+        r.create(
+            &session(A, 10),
+            NewRecord {
+                id: RecordId(3),
+                kind: RecordKind::Appointment,
+                scopes: vec![Scope::Child(C), Scope::Child(D)],
+                title: "Synthetic shared fixture".into(),
+                due_at: None,
+            },
+            10,
+        )
+        .unwrap();
+        let mut o = offer(Permission::Edit);
+        o.selections.push(Selection {
+            child: D,
+            category: Category::Schedule,
+            permission: Permission::View,
+        });
+        r.offer_invitation(&session(A, 10), o, true, 10).unwrap();
+        let impact = r.privacy_preview(&session(A, 11), I, 11).unwrap();
+        assert_eq!(
+            impact
+                .iter()
+                .map(|v| (v.id, v.permission))
+                .collect::<Vec<_>>(),
+            vec![
+                (RecordId(1), Permission::Edit),
+                (RecordId(2), Permission::View),
+                (RecordId(3), Permission::View)
+            ]
+        );
+        r.accept_invitation(&session(B, 12), I, 1, true, 12)
+            .unwrap();
+        for v in impact {
+            assert!(r.get(&session(B, 12), v.id, 12).is_ok());
+        }
+        assert!(r
+            .update(&session(B, 12), RecordId(3), 1, "Denied".into(), None, 12)
+            .is_err());
+    }
+    #[test]
+    fn issuer_grant_withdrawal_revokes_pending_and_accepted_passes() {
+        let mut r = setup(true);
+        r.offer_invitation(&session(A, 10), offer(Permission::Edit), true, 10)
+            .unwrap();
+        r.accept_invitation(&session(B, 11), I, 1, true, 11)
+            .unwrap();
+        let mut o = offer(Permission::View);
+        o.id = InviteId(2);
+        o.recipient = AccountId(3);
+        r.offer_invitation(&session(A, 12), o, true, 12).unwrap();
+        assert_eq!(r.withdraw_fixture_grant(0, 13).unwrap(), 2);
+        assert_eq!(
+            r.preview_invitation(&session(B, 13), I, 13).unwrap().state,
+            State::Revoked
+        );
+        assert_eq!(
+            r.preview_invitation(&session(AccountId(3), 13), InviteId(2), 13)
+                .unwrap()
+                .state,
+            State::Revoked
+        );
+        assert!(r
+            .accept_invitation(&session(AccountId(3), 14), InviteId(2), 2, true, 14)
+            .is_err());
+        assert!(r.get(&session(B, 13), RecordId(1), 13).is_err());
+        assert!(r.get(&session(B, 13), RecordId(2), 13).is_ok());
+        assert_eq!(r.withdraw_fixture_grant(0, 14).unwrap(), 0);
+    }
+    #[test]
+    fn issuer_administrator_withdrawal_revokes_and_preserves_independent_grants() {
+        let mut r = setup(true);
+        r.offer_invitation(&session(A, 10), offer(Permission::Edit), true, 10)
+            .unwrap();
+        r.accept_invitation(&session(B, 11), I, 1, true, 11)
+            .unwrap();
+        assert_eq!(r.withdraw_fixture_administration(H, A, 12).unwrap(), 1);
+        assert!(r.get(&session(B, 12), RecordId(1), 12).is_err());
+        assert!(r.get(&session(B, 12), RecordId(2), 12).is_ok());
+        assert!(r.get(&session(A, 12), RecordId(1), 12).is_ok());
+        assert!(r.preview_invitation(&session(A, 12), I, 12).is_err());
+        assert_eq!(
+            r.preview_invitation(&session(B, 12), I, 12).unwrap().state,
+            State::Revoked
+        );
+    }
+    #[test]
+    fn unrelated_withdrawal_and_backdated_event_do_not_revoke_pass() {
+        let mut r = setup(true);
+        r.offer_invitation(&session(A, 10), offer(Permission::Edit), true, 10)
+            .unwrap();
+        r.accept_invitation(&session(B, 12), I, 1, true, 12)
+            .unwrap();
+        assert_eq!(r.withdraw_fixture_grant(0, 11), Err(StoreError::Invalid));
+        assert_eq!(r.withdraw_fixture_grant(1, 13).unwrap(), 0);
+        assert_eq!(r.withdraw_fixture_grant(3, 13), Err(StoreError::Invalid));
+        assert!(r.get(&session(B, 13), RecordId(1), 13).is_ok());
+    }
+    #[test]
+    fn view_pass_does_not_unlock_independent_write_only_grant() {
+        let mut write_only = grant(B, C, true);
+        write_only.actions = [Action::Write].into_iter().collect();
+        let mut r = Repository::from_collaboration_fixture(
+            vec![(C, H)],
+            vec![(H, A), (H, B)],
+            vec![grant(A, C, true), write_only],
+            vec![(H, A)],
+        )
+        .unwrap();
+        r.create(
+            &session(A, 10),
+            NewRecord {
+                id: RecordId(1),
+                kind: RecordKind::Appointment,
+                scopes: vec![Scope::Child(C)],
+                title: "Synthetic fixture".into(),
+                due_at: None,
+            },
+            10,
+        )
+        .unwrap();
+        r.offer_invitation(&session(A, 10), offer(Permission::View), true, 10)
+            .unwrap();
+        r.accept_invitation(&session(B, 11), I, 1, true, 11)
+            .unwrap();
+        assert!(r.get(&session(B, 12), RecordId(1), 12).is_ok());
+        assert!(r
+            .update(&session(B, 12), RecordId(1), 1, "Denied".into(), None, 12)
+            .is_err());
+        assert!(r.change_history(&session(B, 12), RecordId(1), 12).is_err());
+        assert!(r
+            .create(
+                &session(B, 12),
+                NewRecord {
+                    id: RecordId(2),
+                    kind: RecordKind::Appointment,
+                    scopes: vec![Scope::Child(C)],
+                    title: "Denied".into(),
+                    due_at: None
+                },
+                12
+            )
+            .is_err());
     }
 }

@@ -3,8 +3,8 @@ use crate::collaboration::{
     Change, ChangeHistory, ChangeKind, EditOutcome, EditPatch, MAX_CHANGE_HISTORY,
 };
 use crate::invitations::{
-    Category, Invitation, InviteId, Offer, Permission, Preview, State, MAX_ACCESS_LIFETIME,
-    MAX_INVITES, MAX_OFFER_LIFETIME, MAX_SELECTIONS,
+    AccessImpact, Category, Invitation, InviteId, Offer, Permission, Preview, State,
+    MAX_ACCESS_LIFETIME, MAX_INVITES, MAX_OFFER_LIFETIME, MAX_SELECTIONS,
 };
 use crate::{
     authorize, AccountId, Action, DataClass, Decision, Grant, HouseholdId, ProfileId, Scope,
@@ -289,6 +289,157 @@ impl Repository {
         }
         Ok(i.preview(now))
     }
+    fn pass_grants(i: &Invitation, now: u64) -> Vec<Grant> {
+        i.offer
+            .selections
+            .iter()
+            .map(|selection| Grant {
+                account: i.offer.recipient,
+                household: i.household,
+                scope: Scope::Child(selection.child),
+                classes: [match selection.category {
+                    Category::Schedule => DataClass::Schedule,
+                    Category::Task => DataClass::Task,
+                    Category::Note => DataClass::Note,
+                }]
+                .into_iter()
+                .collect(),
+                actions: if selection.permission == Permission::Edit {
+                    [Action::Read, Action::Write].into_iter().collect()
+                } else {
+                    [Action::Read].into_iter().collect()
+                },
+                starts_at: now,
+                expires_at: i.offer.access_expires,
+                revoked: false,
+            })
+            .collect()
+    }
+    /// Preview only the pass's own proposed record permissions, not the
+    /// recipient's independent grants. No data or membership is changed.
+    pub fn privacy_preview(
+        &self,
+        s: &Session,
+        id: InviteId,
+        now: u64,
+    ) -> Result<Vec<AccessImpact>, StoreError> {
+        let i = self
+            .invitations
+            .get(&(s.household, id))
+            .ok_or(StoreError::Unavailable)?;
+        if !self.invitation_admin(s, now)
+            || s.account != i.issuer
+            || now < i.changed_at
+            || i.state_at(now) != State::Pending
+            || !self.invitation_covered(i.household, i.issuer, &i.offer, now)
+        {
+            return Err(StoreError::Unavailable);
+        }
+        let proposed = Self::pass_grants(i, now);
+        let recipient = Session {
+            account: i.offer.recipient,
+            household: i.household,
+            active: true,
+            step_up_at: None,
+        };
+        Ok(self
+            .records
+            .values()
+            .filter_map(|record| {
+                let target = record.target();
+                if !self.allowed(s, record, Action::Read, now)
+                    || authorize(&recipient, &target, Action::Read, now, &proposed)
+                        != Decision::Allow
+                {
+                    return None;
+                }
+                let edit = self.allowed(s, record, Action::Write, now)
+                    && authorize(&recipient, &target, Action::Write, now, &proposed)
+                        == Decision::Allow;
+                Some(AccessImpact {
+                    id: record.view.id,
+                    kind: record.view.kind,
+                    revision: record.view.revision,
+                    permission: if edit {
+                        Permission::Edit
+                    } else {
+                        Permission::View
+                    },
+                })
+            })
+            .collect())
+    }
+    /// Trusted fixture authority synchronization, NOT a client/admin API.
+    /// Index denotes a complete original fixture grant. No new grants are
+    /// created here. Independent recipient grants are unaffected.
+    pub fn withdraw_fixture_grant(&mut self, index: usize, now: u64) -> Result<usize, StoreError> {
+        if index >= self.fixture_grant_count {
+            return Err(StoreError::Invalid);
+        }
+        let g = &self.grants[index];
+        let (h, issuer) = (g.household, g.account);
+        self.check_authority_time(h, issuer, now)?;
+        self.grants[index].revoked = true;
+        Ok(self.invalidate_unsupported_passes(h, issuer, now))
+    }
+    /// Trusted fixture authority synchronization, NOT a client/admin API.
+    pub fn withdraw_fixture_administration(
+        &mut self,
+        h: HouseholdId,
+        issuer: AccountId,
+        now: u64,
+    ) -> Result<usize, StoreError> {
+        if !self.invitation_admins.contains(&(h, issuer)) {
+            return Err(StoreError::Unavailable);
+        }
+        self.check_authority_time(h, issuer, now)?;
+        self.invitation_admins.remove(&(h, issuer));
+        Ok(self.invalidate_unsupported_passes(h, issuer, now))
+    }
+    fn check_authority_time(
+        &self,
+        h: HouseholdId,
+        issuer: AccountId,
+        now: u64,
+    ) -> Result<(), StoreError> {
+        if self
+            .invitations
+            .values()
+            .any(|i| i.household == h && i.issuer == issuer && now < i.changed_at)
+        {
+            return Err(StoreError::Invalid);
+        }
+        Ok(())
+    }
+    fn invalidate_unsupported_passes(
+        &mut self,
+        h: HouseholdId,
+        issuer: AccountId,
+        now: u64,
+    ) -> usize {
+        let invalid: Vec<_> = self
+            .invitations
+            .iter()
+            .filter(|(_, i)| {
+                i.household == h
+                    && i.issuer == issuer
+                    && matches!(i.state_at(now), State::Pending | State::Accepted)
+                    && !self.invitation_covered(h, issuer, &i.offer, now)
+            })
+            .map(|(key, _)| *key)
+            .collect();
+        for key in &invalid {
+            if let Some(i) = self.invitations.get_mut(key) {
+                for &index in &i.grants {
+                    self.grants[index].revoked = true;
+                }
+                i.state = State::Revoked;
+                i.revision += 1;
+                i.changed_at = now;
+            }
+        }
+        invalid.len()
+    }
     pub fn accept_invitation(
         &mut self,
         s: &Session,
@@ -309,31 +460,7 @@ impl Repository {
         {
             return Err(StoreError::Unavailable);
         }
-        let new_grants: Vec<_> = i
-            .offer
-            .selections
-            .iter()
-            .map(|selection| Grant {
-                account: s.account,
-                household: s.household,
-                scope: Scope::Child(selection.child),
-                classes: [match selection.category {
-                    Category::Schedule => DataClass::Schedule,
-                    Category::Task => DataClass::Task,
-                    Category::Note => DataClass::Note,
-                }]
-                .into_iter()
-                .collect(),
-                actions: if selection.permission == Permission::Edit {
-                    [Action::Read, Action::Write].into_iter().collect()
-                } else {
-                    [Action::Read].into_iter().collect()
-                },
-                starts_at: now,
-                expires_at: i.offer.access_expires,
-                revoked: false,
-            })
-            .collect();
+        let new_grants = Self::pass_grants(i, now);
         let indices = (self.grants.len()..self.grants.len() + new_grants.len()).collect();
         self.memberships.insert((s.household, s.account));
         self.grants.extend(new_grants);
@@ -376,9 +503,42 @@ impl Repository {
         Ok(i.preview(now))
     }
     fn allowed(&self, session: &Session, record: &Record, action: Action, now: u64) -> bool {
-        self.memberships
+        if !self
+            .memberships
             .contains(&(session.household, session.account))
-            && authorize(session, &record.target(), action, now, &self.grants) == Decision::Allow
+        {
+            return false;
+        }
+        let target = record.target();
+        // Never compose incomplete scope coverage across independent grants and
+        // a Sharing Pass. Non-read authority must include read in the same source.
+        let permits = |grants: &[Grant]| {
+            authorize(session, &target, action, now, grants) == Decision::Allow
+                && (action == Action::Read
+                    || authorize(session, &target, Action::Read, now, grants) == Decision::Allow)
+        };
+        if permits(&self.grants[..self.fixture_grant_count]) {
+            return true;
+        }
+        self.invitations.values().any(|i| {
+            if i.household != session.household
+                || i.offer.recipient != session.account
+                || i.state_at(now) != State::Accepted
+                || now < i.changed_at
+                || !self.invitation_covered(i.household, i.issuer, &i.offer, now)
+            {
+                return false;
+            }
+            // Acceptance appends one contiguous grant set. The range is private
+            // repository metadata and never supplied by a request.
+            let Some(first) = i.grants.first().copied() else {
+                return false;
+            };
+            let Some(end) = first.checked_add(i.grants.len()) else {
+                return false;
+            };
+            self.grants.get(first..end).is_some_and(permits)
+        })
     }
     fn valid_title(title: &str) -> bool {
         !title.trim().is_empty()

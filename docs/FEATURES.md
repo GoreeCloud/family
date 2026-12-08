@@ -59,3 +59,5 @@ Persistent collaboration fixture: 161 PostgreSQL checks (32 additional) verify a
 Typed collaboration integration: 124 Rust tests and 164 PostgreSQL fixture checks; Patch/History dispatch, validated receipts and current-revision history envelope, uncertain-write handling. No real driver or HTTP/UI integration.
 
 Sharing Pass foundation: account-bound, confirmed, time-limited child/category View/Edit invitations in the synthetic repository, using existing grants and scoped revocation. 133 Rust tests (9 added). No actual invitation delivery, identity, production consent or persistent invitation lifecycle.
+
+Privacy Preview and cascading authority withdrawal: 139 Rust tests (6 added). Minimal pass-only impact, full-scope source separation, issuer withdrawal cascades, unrelated permissions preserved, and view-pass/write-only escalation prevention. Synthetic repository only; SQL provenance parity and actual invitation persistence remain outstanding.

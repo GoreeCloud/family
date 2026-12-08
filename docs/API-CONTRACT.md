@@ -46,3 +46,6 @@ Request::Patch(EditPatch) and Request::History{id} return Patched(EditOutcome) a
 
 ## Sharing Pass candidate
 Repository-only offer/preview/accept/revoke methods use trusted fixture admin designation, session, time and invite allocation. Explicit child/category View/Edit, no sensitive grants, issuer independent-grant coverage at offer and accept, expected invitation revision, consent and step-up, expiry and invitation-specific revocation. No typed request/SQL implementation or actual account invitation yet. See COLLABORATION.md for limits and outstanding production requirements.
+
+## Sharing Pass authorization source separation
+Repository privacy_preview projects pass-only impact to the issuing administrator; it returns record identifiers/kind/revision/permission, not titles. A single authorization source (original grants or one accepted pass) must independently cover all scopes and any required read alongside write/export. Trusted fixture grant/admin withdrawal invalidates unsupported pending/accepted passes, with a per-operation coverage recheck. No public transport or SQL support for these operations, no production identity/event authority, no current app UI.
