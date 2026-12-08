@@ -1,8 +1,10 @@
 //! Transport-neutral synthetic API contract. No HTTP listener or production identity.
 use crate::repository::{
-    GraphQuery, GraphView, RecordId, RecordView, Repository, StoreError, MAX_TITLE_BYTES,
+    GraphQuery, GraphView, NewRecord, RecordId, RecordKind, RecordView, Repository, StoreError,
+    MAX_TITLE_BYTES,
 };
-use crate::{ProfileId, Session};
+use crate::{ProfileId, Scope, Session};
+use std::collections::BTreeSet;
 
 pub const MAX_PAGE_SIZE: usize = 50;
 pub const MAX_REVISION: u64 = i64::MAX as u64;
@@ -18,7 +20,23 @@ pub struct Page {
     pub next_after: Option<RecordId>,
 }
 
+pub const MAX_CREATE_CHILDREN: usize = 64;
+
+/// Explicit household-only or child scope; never a wildcard.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CreateScope {
+    Household,
+    Children(Vec<ProfileId>),
+}
+pub struct CreateRecord {
+    pub kind: RecordKind,
+    pub scope: CreateScope,
+    pub title: String,
+    pub due_at: Option<u64>,
+}
+
 pub enum Request {
+    Create(CreateRecord),
     Graph {
         query: GraphQuery,
     },
@@ -41,6 +59,7 @@ pub enum Request {
     },
 }
 pub enum Response {
+    Created { id: RecordId, revision: u64 },
     Graph(GraphView),
     Record(RecordView),
     Page(Page),
@@ -58,6 +77,8 @@ pub enum ApiError {
 /// Future SQL implementation must bind parameters, not interpolate user input,
 /// and must preserve unavailable semantics for missing, denied and stale writes.
 pub trait ScopedStorage {
+    /// The adapter allocates the identifier, not the request.
+    fn create(&mut self, input: CreateRecord) -> Result<RecordId, ApiError>;
     fn graph(&mut self, query: GraphQuery) -> Result<GraphView, ApiError>;
     fn get(&mut self, id: RecordId) -> Result<RecordView, ApiError>;
     fn list(&mut self, child: Option<ProfileId>, page: PageRequest) -> Result<Page, ApiError>;
@@ -79,10 +100,40 @@ fn validate_page(page: PageRequest) -> Result<(), ApiError> {
     }
 }
 
+fn validate_content(title: &str, due_at: Option<u64>) -> Result<(), ApiError> {
+    if title.trim().is_empty()
+        || title.len() > MAX_TITLE_BYTES
+        || title.chars().any(char::is_control)
+        || due_at.is_some_and(|t| t > MAX_DUE_TIMESTAMP)
+    {
+        return Err(ApiError::InvalidRequest);
+    }
+    Ok(())
+}
+fn normalize_create(mut input: CreateRecord) -> Result<CreateRecord, ApiError> {
+    validate_content(&input.title, input.due_at)?;
+    if let CreateScope::Children(ref mut ids) = input.scope {
+        if ids.is_empty()
+            || ids.len() > MAX_CREATE_CHILDREN
+            || ids.iter().any(|id| id.0 == 0)
+            || ids.iter().copied().collect::<BTreeSet<_>>().len() != ids.len()
+        {
+            return Err(ApiError::InvalidRequest);
+        }
+        ids.sort_unstable();
+    }
+    Ok(input)
+}
+
 /// The adapter must already be bound to a trusted, current request context.
 /// Validation occurs before storage access. Public error mapping must be uniform.
 pub fn dispatch(storage: &mut impl ScopedStorage, request: Request) -> Result<Response, ApiError> {
     match request {
+        Request::Create(input) => {
+            let input = normalize_create(input)?;
+            let id = storage.create(input)?;
+            Ok(Response::Created { id, revision: 1 })
+        }
         Request::Graph { query } => {
             if !query.valid() {
                 return Err(ApiError::InvalidRequest);
@@ -104,15 +155,10 @@ pub fn dispatch(storage: &mut impl ScopedStorage, request: Request) -> Result<Re
             title,
             due_at,
         } => {
-            if expected_revision == 0
-                || expected_revision > MAX_REVISION
-                || title.trim().is_empty()
-                || title.len() > MAX_TITLE_BYTES
-                || title.chars().any(char::is_control)
-                || due_at.is_some_and(|t| t > MAX_DUE_TIMESTAMP)
-            {
+            if expected_revision == 0 || expected_revision > MAX_REVISION {
                 return Err(ApiError::InvalidRequest);
             }
+            validate_content(&title, due_at)?;
             storage
                 .update(id, expected_revision, title, due_at)
                 .map(|revision| Response::Updated { revision })
@@ -151,6 +197,7 @@ pub struct FixtureAdapter<'a> {
     repository: &'a mut Repository,
     session: &'a Session,
     now: u64,
+    create_id: Option<RecordId>,
 }
 impl<'a> FixtureAdapter<'a> {
     pub fn new(repository: &'a mut Repository, session: &'a Session, now: u64) -> Self {
@@ -158,10 +205,48 @@ impl<'a> FixtureAdapter<'a> {
             repository,
             session,
             now,
+            create_id: None,
         }
+    }
+    /// Inject one trusted fixture ID; not a random generator or client input.
+    /// A fresh adapter/allocation is required for another attempt.
+    pub fn with_create_id(mut self, id: RecordId) -> Self {
+        self.create_id = Some(id);
+        self
     }
 }
 impl ScopedStorage for FixtureAdapter<'_> {
+    fn create(&mut self, input: CreateRecord) -> Result<RecordId, ApiError> {
+        let input = normalize_create(input)?;
+        let id = self
+            .create_id
+            .take()
+            .filter(|id| id.0 != 0)
+            .ok_or(ApiError::BackendUnavailable)?;
+        let scopes = match input.scope {
+            CreateScope::Household => vec![Scope::Household],
+            CreateScope::Children(ids) => ids.into_iter().map(Scope::Child).collect(),
+        };
+        self.repository
+            .create(
+                self.session,
+                NewRecord {
+                    id,
+                    kind: input.kind,
+                    scopes,
+                    title: input.title,
+                    due_at: input.due_at,
+                },
+                self.now,
+            )
+            .map_err(|e| match e {
+                StoreError::Invalid => ApiError::InvalidRequest,
+                StoreError::Unavailable | StoreError::Conflict | StoreError::Capacity => {
+                    ApiError::Unavailable
+                }
+            })?;
+        Ok(id)
+    }
     fn graph(&mut self, query: GraphQuery) -> Result<GraphView, ApiError> {
         self.repository
             .graph(self.session, query, self.now)
@@ -203,8 +288,7 @@ impl ScopedStorage for FixtureAdapter<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::repository::{NewRecord, RecordKind};
-    use crate::{AccountId, Action, DataClass, Grant, HouseholdId, Scope};
+    use crate::{AccountId, Action, DataClass, Grant, HouseholdId};
     const H: HouseholdId = HouseholdId(1);
     const H2: HouseholdId = HouseholdId(2);
     const A: AccountId = AccountId(1);
@@ -455,6 +539,9 @@ mod tests {
     fn invalid_input_never_calls_storage() {
         struct Unreachable;
         impl ScopedStorage for Unreachable {
+            fn create(&mut self, _: CreateRecord) -> Result<RecordId, ApiError> {
+                panic!("storage called")
+            }
             fn graph(&mut self, _: GraphQuery) -> Result<GraphView, ApiError> {
                 panic!("storage called")
             }
@@ -478,6 +565,44 @@ mod tests {
             }
         }
         let mut a = Unreachable;
+        for scope in [
+            CreateScope::Children(vec![]),
+            CreateScope::Children(vec![C, C]),
+            CreateScope::Children(vec![ProfileId(0)]),
+            CreateScope::Children((1..=65).map(ProfileId).collect()),
+        ] {
+            assert_eq!(
+                err(dispatch(&mut a, create(scope, "Valid", None))),
+                ApiError::InvalidRequest
+            );
+        }
+        for title in ["", "   ", "\n"] {
+            assert_eq!(
+                err(dispatch(
+                    &mut a,
+                    create(CreateScope::Children(vec![C]), title, None)
+                )),
+                ApiError::InvalidRequest
+            );
+        }
+        assert_eq!(
+            err(dispatch(
+                &mut a,
+                create(CreateScope::Children(vec![C]), &"é".repeat(121), None)
+            )),
+            ApiError::InvalidRequest
+        );
+        assert_eq!(
+            err(dispatch(
+                &mut a,
+                create(
+                    CreateScope::Children(vec![C]),
+                    "Valid",
+                    Some(MAX_DUE_TIMESTAMP + 1)
+                )
+            )),
+            ApiError::InvalidRequest
+        );
         for (depth, limit) in [(0, 1), (4, 1), (1, 0), (1, 33)] {
             assert_eq!(
                 err(dispatch(
@@ -662,5 +787,206 @@ mod tests {
         let g = graph_result(dispatch(&mut a, graph_request(1, None, 3, 2)).unwrap());
         assert_eq!(g.nodes.len(), 2);
         assert!(!g.truncated);
+    }
+    fn create(scope: CreateScope, title: &str, due_at: Option<u64>) -> Request {
+        Request::Create(CreateRecord {
+            kind: RecordKind::Appointment,
+            scope,
+            title: title.into(),
+            due_at,
+        })
+    }
+    #[test]
+    fn creation_receipt_and_canonical_scope() {
+        let mut r = setup();
+        let s = session(A, H);
+        let mut a = FixtureAdapter::new(&mut r, &s, 10).with_create_id(RecordId(90));
+        assert!(matches!(
+            dispatch(
+                &mut a,
+                create(
+                    CreateScope::Children(vec![D, C]),
+                    "Fictional shared",
+                    Some(MAX_DUE_TIMESTAMP)
+                )
+            )
+            .unwrap(),
+            Response::Created {
+                id: RecordId(90),
+                revision: 1
+            }
+        ));
+        match dispatch(&mut a, Request::Get { id: RecordId(90) }).unwrap() {
+            Response::Record(v) => {
+                assert_eq!(v.scopes, vec![Scope::Child(C), Scope::Child(D)]);
+                assert_eq!(v.due_at, Some(MAX_DUE_TIMESTAMP));
+                assert_eq!(v.revision, 1);
+            }
+            _ => panic!("record"),
+        }
+        assert_eq!(
+            err(dispatch(
+                &mut a,
+                create(CreateScope::Children(vec![C]), "Another", None)
+            )),
+            ApiError::BackendUnavailable
+        );
+        let s = session(B, H);
+        assert_eq!(
+            r.get(&s, RecordId(90), 10).err(),
+            Some(StoreError::Unavailable)
+        );
+    }
+    #[test]
+    fn create_denies_missing_foreign_scope_and_read_only() {
+        let mut r = setup();
+        for (s, now, scope) in [
+            (session(B, H), 10, CreateScope::Children(vec![C])),
+            (session(A, H2), 10, CreateScope::Children(vec![C])),
+            (
+                session(A, H),
+                10,
+                CreateScope::Children(vec![ProfileId(99)]),
+            ),
+            (session(A, H), 100, CreateScope::Children(vec![C])),
+            (session(A, H), 10, CreateScope::Household),
+        ] {
+            let mut a = FixtureAdapter::new(&mut r, &s, now).with_create_id(RecordId(90));
+            assert_eq!(
+                err(dispatch(&mut a, create(scope, "Fictional", None))),
+                ApiError::Unavailable
+            );
+        }
+        assert_eq!(r.list(&session(A, H), None, 10).len(), 5);
+    }
+    #[test]
+    fn create_household_explicit_grant() {
+        let s = session(A, H);
+        let mut r =
+            Repository::from_fixture(vec![], vec![(H, A)], vec![grant(A, Scope::Household, true)])
+                .unwrap();
+        let mut a = FixtureAdapter::new(&mut r, &s, 10).with_create_id(RecordId(90));
+        assert!(matches!(
+            dispatch(
+                &mut a,
+                create(CreateScope::Household, "Household fixture", None)
+            )
+            .unwrap(),
+            Response::Created {
+                id: RecordId(90),
+                revision: 1
+            }
+        ));
+        assert_eq!(
+            r.get(&s, RecordId(90), 10).unwrap().scopes,
+            vec![Scope::Household]
+        );
+    }
+    #[test]
+    fn create_conflict_does_not_replace_record() {
+        let mut r = setup();
+        let s = session(A, H);
+        for id in [1, 2] {
+            let mut a = FixtureAdapter::new(&mut r, &s, 10).with_create_id(RecordId(id));
+            assert_eq!(
+                err(dispatch(
+                    &mut a,
+                    create(CreateScope::Children(vec![C]), "Replacement", None)
+                )),
+                ApiError::Unavailable
+            );
+        }
+        assert_eq!(
+            r.get(&s, RecordId(1), 10).unwrap().title,
+            "Synthetic fixture"
+        );
+        assert_eq!(r.list(&s, None, 10).len(), 5);
+    }
+    #[test]
+    fn create_hidden_collision_matches_visible_collision() {
+        let mut r = Repository::from_fixture(
+            vec![(C, H), (D, H)],
+            vec![(H, A), (H, B)],
+            vec![
+                grant(A, Scope::Child(C), true),
+                grant(A, Scope::Child(D), true),
+                grant(B, Scope::Child(C), true),
+            ],
+        )
+        .unwrap();
+        let s = session(A, H);
+        for (id, child) in [(1, C), (2, D)] {
+            r.create(
+                &s,
+                NewRecord {
+                    id: RecordId(id),
+                    kind: RecordKind::Appointment,
+                    scopes: vec![Scope::Child(child)],
+                    title: "Fixture".into(),
+                    due_at: None,
+                },
+                10,
+            )
+            .unwrap();
+        }
+        let restricted = session(B, H);
+        for id in [1, 2] {
+            let mut a = FixtureAdapter::new(&mut r, &restricted, 10).with_create_id(RecordId(id));
+            assert_eq!(
+                err(dispatch(
+                    &mut a,
+                    create(CreateScope::Children(vec![C]), "New", None)
+                )),
+                ApiError::Unavailable
+            );
+        }
+        assert_eq!(r.list(&s, None, 10).len(), 2);
+    }
+    #[test]
+    fn create_capacity_rejection_matches_denial() {
+        let mut r = setup();
+        let s = session(A, H);
+        for id in 6..=crate::repository::MAX_RECORDS as u128 {
+            r.create(
+                &s,
+                NewRecord {
+                    id: RecordId(id),
+                    kind: RecordKind::Appointment,
+                    scopes: vec![Scope::Child(C)],
+                    title: "Fixture".into(),
+                    due_at: None,
+                },
+                10,
+            )
+            .unwrap();
+        }
+        let mut a = FixtureAdapter::new(&mut r, &s, 10).with_create_id(RecordId(999));
+        assert_eq!(
+            err(dispatch(
+                &mut a,
+                create(CreateScope::Children(vec![C]), "Full", None)
+            )),
+            ApiError::Unavailable
+        );
+        assert_eq!(r.list(&s, None, 10).len(), crate::repository::MAX_RECORDS);
+    }
+    #[test]
+    fn create_no_allocation_fails_closed() {
+        let mut r = setup();
+        let s = session(A, H);
+        for allocation in [None, Some(RecordId(0))] {
+            let mut a = FixtureAdapter::new(&mut r, &s, 10);
+            if let Some(id) = allocation {
+                a = a.with_create_id(id);
+            }
+            assert_eq!(
+                err(dispatch(
+                    &mut a,
+                    create(CreateScope::Children(vec![C]), "New", None)
+                )),
+                ApiError::BackendUnavailable
+            );
+        }
+        assert_eq!(r.list(&s, None, 10).len(), 5);
     }
 }

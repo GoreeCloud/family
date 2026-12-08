@@ -35,3 +35,5 @@ Fictional document inbox: trusted source candidates, source/destination grants, 
 Lifetime Profile Transfer: experimental metadata-only policy with fixed recipient binding, explicit single-child selection, exact record revisions, step-up, recipient acceptance, revocation and completion revalidation. 72 Rust and 50 existing frontend model tests passed. No real data transfer, UI, ownership changes, legal eligibility decisions, durable consent, authenticated API or storage.
 
 Protected PostgreSQL creation: 70 isolated checks passed with PostgreSQL 18.7, including 23 additional creation checks and restored newly created records. No live server, direct Rust database connection, API creation endpoint or actual data.
+
+Typed creation: 79 Rust tests (7 added), shared content validation, explicit canonical scopes, adapter-controlled ID and revision-only-plus-ID receipt, denied/hidden/collision/capacity error mapping and one-shot trusted fixture allocation. PostgreSQL 70 prior checks unchanged; no actual driver or live API.
