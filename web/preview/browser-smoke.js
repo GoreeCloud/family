@@ -15,6 +15,6 @@ input.value="no matching fixture";input.dispatchEvent(new Event("input"));check(
 input.value="";input.dispatchEvent(new Event("input"));click("#theme");check("dark toggle",document.documentElement.dataset.gcTheme==="dark");click("#theme");
 check("no local storage writes",localStorage.length===0&&sessionStorage.length===0);
 check("no horizontal overflow",document.documentElement.scrollWidth<=innerWidth);
-check("44px interactive targets",[...document.querySelectorAll("button")].every(x=>x.getBoundingClientRect().height>=44));
+check("44px interactive targets",[...document.querySelectorAll("button")].filter(x=>x.getClientRects().length).every(x=>x.getBoundingClientRect().height>=44));
 check("responsive navigation",innerWidth<=660?getComputedStyle(document.querySelector(".rail")).position==="fixed":getComputedStyle(document.querySelector(".rail")).position==="sticky");
 const result=document.createElement("pre");result.id="browser-result";result.textContent=JSON.stringify({width:innerWidth,checks,passed:checks.every(x=>x[1])});document.body.append(result);

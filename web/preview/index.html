@@ -23,15 +23,25 @@
 <div class="rail-foot">Private by design<br><small>Fictional preview only</small></div>
 </aside>
 <main id="main" tabindex="-1">
-<header class="top"><div><p class="eyebrow">YOUR FAMILY WORKSPACE</p><h1 id="heading">Family overview</h1></div><button id="theme" class="quiet" aria-pressed="false">Dark mode</button></header>
-<p class="notice">Demo data only · Changes disappear when you reload. Do not enter personal information.</p>
+<header class="top"><div><p class="eyebrow">YOUR FAMILY WORKSPACE</p><h1 id="heading">Family overview</h1></div><div class="top-actions"><button id="add-record" class="action">+ Practice record</button><button id="theme" class="quiet" aria-pressed="false">Dark mode</button></div></header>
+<p class="notice">Demo data only · Practice records use fixed fictional titles. Changes disappear on reload.</p>
 <section class="intro" aria-label="Family overview introduction"><div><p class="eyebrow">DEMO WEEK · DECEMBER 8–14, 2026</p><h2>Every important moment,<br>privately connected.</h2><p>One place to keep track of the little things and the big ones.</p></div><div class="orbit" aria-hidden="true"><span>F</span></div></section>
 <section class="filterbar" aria-label="Record filters"><div><span class="filter-label" id="scope-label">Viewing</span><div id="scope" role="group" aria-labelledby="scope-label"><button data-child="all" aria-pressed="true">Everyone</button><button data-child="a" aria-pressed="false">Child A</button><button data-child="b" aria-pressed="false">Child B</button></div></div><label class="search">Search fictional records<input type="search" id="search" maxlength="80" placeholder="Find a record"></label></section>
+<section id="calendar-strip" class="calendar-strip" aria-label="Weekly calendar" hidden>
+<div class="week-head"><button id="prev-week" class="quiet" aria-label="Previous week">‹</button><strong id="week-label"></strong><button id="next-week" class="quiet" aria-label="Next week">›</button></div>
+<div id="week-days" class="week-days" role="group" aria-label="Choose a day"></div><button id="all-week" class="quiet" aria-pressed="true">Entire week</button></section>
 <div class="workspace">
 <section class="content" aria-labelledby="section-title"><div class="section-head"><div><p class="eyebrow" id="section-kicker">YOUR WEEK AT A GLANCE</p><h2 id="section-title">Upcoming</h2></div><span id="count" class="muted" role="status" aria-live="polite"></span></div>
 <div id="records"></div><div id="extras" hidden></div></section>
 <aside class="inspector" aria-labelledby="detail-title"><p class="eyebrow">RECORD INSPECTOR</p><h2 id="detail-title">Details</h2><div id="detail"><p class="muted">Choose a record to see its context and related records.</p></div></aside>
 </div>
 <footer>Fictional prototype · No account, storage, health records or network requests.</footer>
-</main></div>
+<dialog id="record-dialog" aria-labelledby="dialog-title">
+<form id="record-form" method="dialog">
+<h2 id="dialog-title">Practice record</h2><p class="muted">Fixed fictional titles only. No personal information.</p>
+<div id="create-fields"><label>Record type<select id="form-kind"></select></label><label>Fictional title<select id="form-title"></select></label><label>Child scope<select id="form-scope"><option value="a">Child A</option><option value="b">Child B</option><option value="both">Both children</option></select></label></div>
+<label>Demo date<input id="form-day" type="date" min="2026-01-01" max="2027-12-31" required></label><label>Time (optional)<input id="form-time" type="time"></label>
+<p id="form-error" role="alert"></p><div class="dialog-actions"><button type="button" id="cancel-record" class="quiet">Cancel</button><button type="submit" class="action" id="save-record">Save practice record</button></div>
+</form></dialog>
+<p id="feedback" class="sr-only" role="status" aria-live="polite"></p></main></div>
 </body></html>

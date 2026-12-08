@@ -2,7 +2,7 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const model=globalThis.FamilyPreview;
-const state={child:"all",view:"home",query:"",selected:null,done:new Set(),dark:false};
+const state={child:"all",view:"home",query:"",selected:null,done:new Set(),dark:false,weekStart:"2026-12-08",day:null,records:[...model.fixtures],sequence:1,editing:null};
 const headings={home:["Family overview","YOUR WEEK AT A GLANCE","Upcoming"],calendar:["Calendar","SCHEDULE","Appointments & events"],children:["Children","CHILD-SCOPED WORKSPACE","Child records"],tasks:["Tasks","ACTION LIST","Things to do"],more:["More","PRIVATE WORKSPACE","Notes"]};
 const icons={Appointment:"✚",Event:"▦",Reminder:"◷",Task:"✓",Note:"≡"};
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
@@ -14,11 +14,27 @@ const r=records.find(x=>x.id===state.selected);
 if(!r){state.selected=null;detail.append(el("p","muted","Choose a record to see its context and related records."));return;}
 detail.append(el("span","kind",r.kind),el("h3","",r.title),el("p","muted",profileText(r)+" · "+dateText(r.day)+(r.time?" · "+r.time:"")),el("p","",r.detail));
 if(r.kind==="Task"){const b=el("button","action",state.done.has(r.id)?"Mark incomplete":"Mark complete");b.type="button";b.addEventListener("click",()=>{if(state.done.has(r.id))state.done.delete(r.id);else state.done.add(r.id);render();$("detail").querySelector(".action")?.focus();});detail.append(b);}
-const related=model.related(r,state.child);
+const edit=el("button","quiet edit-record","Reschedule");edit.type="button";edit.addEventListener("click",()=>openRecord(r));detail.append(edit);
+const related=model.related(r,state.child,state.records);
 if(related.length){detail.append(el("h3","related-heading","Related records"));for(const x of related)detail.append(el("p","related",x.kind+" · "+x.title));}
 }
+function renderCalendar(){
+const panel=$("calendar-strip");panel.hidden=state.view!=="calendar";if(panel.hidden)return;
+const days=model.weekDays(state.weekStart);$("week-label").textContent=dateText(days[0])+" – "+dateText(days.at(-1));
+$("prev-week").disabled=!model.shiftDay(state.weekStart,-7);$("next-week").disabled=!model.shiftDay(state.weekStart,7);
+$("all-week").setAttribute("aria-pressed",String(state.day===null));
+const grid=$("week-days");grid.replaceChildren();
+for(const day of days){
+ const b=el("button","week-day");b.type="button";b.dataset.day=day;b.setAttribute("aria-pressed",String(state.day===day));
+ const count=model.select({child:state.child,view:"calendar",day,query:state.query},state.records).length;
+ b.append(el("span","",dateText(day).split(",")[0]),el("strong","",day.slice(-2)),el("span","day-count",String(count)));
+ b.setAttribute("aria-label",dateText(day)+", "+count+" visible records");
+ b.addEventListener("click",()=>{state.day=state.day===day?null:day;state.selected=null;render();grid.querySelector('[data-day="'+day+'"]')?.focus();});grid.append(b);
+}
+}
 function render(){
-const records=model.select(state);const [heading,kicker,title]=headings[state.view];
+renderCalendar();
+const records=model.select({...state,day:state.view==="calendar"?state.day:null,week:state.view==="calendar"?model.weekDays(state.weekStart):null},state.records);const [heading,kicker,title]=headings[state.view];
 $("heading").textContent=heading;$("section-kicker").textContent=kicker;$("section-title").textContent=title;
 $("count").textContent=records.length+" visible "+(records.length===1?"record":"records");
 for(const b of $("nav").querySelectorAll("button")){if(b.dataset.view===state.view)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");}
@@ -37,8 +53,41 @@ const extra=$("extras");extra.replaceChildren();extra.hidden=state.view!=="more"
 if(!extra.hidden)extra.append(el("h3","","Planned private modules"),el("p","muted","Health history, injury records, identity vault, documents and life timeline are not available in this preview."));
 renderDetail(records);
 }
-$("nav").addEventListener("click",e=>{const b=e.target.closest("button[data-view]");if(b){state.view=b.dataset.view;state.selected=null;render();}});
+$("nav").addEventListener("click",e=>{const b=e.target.closest("button[data-view]");if(b){state.view=b.dataset.view;state.selected=null;state.day=null;render();}});
 $("scope").addEventListener("click",e=>{const b=e.target.closest("button[data-child]");if(b){state.child=b.dataset.child;state.selected=null;render();}});
 $("search").addEventListener("input",e=>{state.query=e.target.value;state.selected=null;render();});
 $("theme").addEventListener("click",()=>{state.dark=!state.dark;document.documentElement.dataset.gcTheme=state.dark?"dark":"light";$("theme").setAttribute("aria-pressed",String(state.dark));$("theme").textContent=state.dark?"Light mode":"Dark mode";});
+function fillTitles(){const select=$("form-title");select.replaceChildren();for(const title of model.TITLES[$("form-kind").value]){const option=el("option","",title);option.value=title;select.append(option);}}
+for(const kind of model.KINDS){const option=el("option","",kind);option.value=kind;$("form-kind").append(option);}
+$("form-kind").addEventListener("change",fillTitles);
+let returnFocus=null;
+function openRecord(record=null){
+returnFocus=document.activeElement;state.editing=record?.id??null;$("dialog-title").textContent=record?"Reschedule fictional record":"Add a practice record";
+$("create-fields").hidden=Boolean(record);$("form-kind").value=state.view==="tasks"?"Task":state.view==="more"?"Note":"Appointment";fillTitles();
+$("form-scope").value=state.child==="all"?"both":state.child;$("form-day").value=record?.day??state.day??state.weekStart;$("form-time").value=record?.time??"";$("form-error").textContent="";
+$("record-dialog").showModal();(record?$("form-day"):$("form-kind")).focus();
+}
+$("add-record").addEventListener("click",()=>openRecord());
+$("cancel-record").addEventListener("click",()=>$("record-dialog").close());
+$("record-dialog").addEventListener("close",()=>{if(returnFocus?.isConnected)returnFocus.focus();else $("add-record").focus();});
+$("record-form").addEventListener("submit",e=>{
+e.preventDefault();const day=$("form-day").value,time=$("form-time").value;let record;
+if(state.editing){
+ const old=state.records.find(r=>r.id===state.editing);record=model.reviseRecord(old,day,time);
+ if(record)state.records=state.records.map(r=>r.id===record.id?record:r);
+}else{
+ if(state.records.length>=64){$("form-error").textContent="Practice limit reached. Reload to reset.";return;}
+ record=model.makeRecord({kind:$("form-kind").value,title:$("form-title").value,scope:$("form-scope").value,day,time},"demo-"+state.sequence);
+ if(record){state.sequence++;state.records.push(record);}
+}
+if(!record){$("form-error").textContent="Choose a valid fictional record and date.";return;}
+$("record-dialog").close();state.query="";$("search").value="";state.selected=record.id;
+if(!record.children.includes(state.child)&&state.child!=="all")state.child="all";
+if(state.view==="calendar"){if(!["Appointment","Event","Reminder"].includes(record.kind))state.view="home";else if(!model.weekDays(state.weekStart).includes(day))state.weekStart=day;state.day=null;}
+if((state.view==="tasks"&&record.kind!=="Task")||(state.view==="more"&&record.kind!=="Note"))state.view="home";
+$("feedback").textContent=state.editing?"Fictional record rescheduled.":"Practice record added.";render();
+});
+function moveWeek(offset){const next=model.shiftDay(state.weekStart,offset);if(next){state.weekStart=next;state.day=null;state.selected=null;render();}}
+$("prev-week").addEventListener("click",()=>moveWeek(-7));$("next-week").addEventListener("click",()=>moveWeek(7));
+$("all-week").addEventListener("click",()=>{state.day=null;state.selected=null;render();});
 render();
