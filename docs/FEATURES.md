@@ -17,3 +17,5 @@ A separate PostgreSQL 18.7 synthetic contract passed 35 checks on a disposable l
 Database hardening: dedicated non-login, non-superuser schema/function owner, constrained grant profile references, deferred nonempty child association constraints, serialized household authorization mutations and protected READ COMMITTED updates, including a waiting-writer revocation test. Still synthetic; long-lived read snapshots, application authentication and adapter remain unqualified.
 
 Typed transport-neutral synthetic API: get/list/related/update, validated paging, uniform unavailable mapping, revision-only update receipt, fixture adapter. 39 Rust tests and 47 separate PostgreSQL checks passed. No HTTP or Rust database connection.
+
+Fictional responsive dashboard preview: Home, Calendar, Children, Tasks and More, child filtering, search, record inspector, related records, ephemeral completion, light/dark. Eight Node model tests and 14 Chromium browser checks at each of 1280 and 500 CSS pixels passed. No actual PWA, real data, persistence, API transport or authentication.

@@ -1,0 +1,8 @@
+# Fictional Family dashboard preview
+This deliberately dependency-free, static HTML/CSS/JS design prototype is not the planned React/TypeScript/Vite PWA. It has no HTTP API, authentication, real family input, local/session storage, service worker, installability or production data. It is intended to establish navigation, record hierarchy and responsive behavior before framework integration. Child filtering is presentation only, not authorization. All data fictional; task completion is ephemeral. No production logo approved; the F monogram is temporary typography, not an asset approval. Product palette remains proposed.
+
+GC UI foundation tokens are copied unchanged from published Stable v1.0.0 source commit 31513cd3fd72c760b4540cd864fd0e0d87446d95, src/tokens.css, MIT notice retained in vendor/gc-ui/LICENSE. Product-specific CSS consumes those tokens. Full framework/adoption, palette collision, visual review, accessibility and native client gates remain open.
+
+Run the pure model tests: node --test web/preview/model.test.cjs. For preview, use an isolated loopback static server rooted at web/preview. No remote deployment or production credentials.
+
+Local qualification: Node 24.19.0, 8 model tests; Chrome for Testing 159.0.8154.6, fresh isolated profiles, 14 browser checks at each of 1280 and 500 CSS pixels. Browser smoke script is test-only: copy preview to a disposable directory, add a deferred browser-smoke.js script to copied HTML and run headless with a fresh user-data-dir. Do not modify the normal entry page. No user profile or production service accessed. Manual visual, keyboard/screen reader, 320–390px phone, cross-engine, color contrast and GC UI adoption acceptance remain open.

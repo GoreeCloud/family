@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en" data-gc-theme="light">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>GoreeCloud Family — fictional preview</title>
+<link rel="stylesheet" href="vendor/gc-ui/tokens.css"><link rel="stylesheet" href="family.css">
+<script src="model.js" defer></script><script src="app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+<aside class="rail" aria-label="Workspace">
+<div class="wordmark"><span class="mark" aria-hidden="true">F</span><div>Family<small>GoreeCloud</small></div></div>
+<nav aria-label="Main navigation" id="nav">
+<button data-view="home" aria-current="page"><span aria-hidden="true">⌂</span>Home</button>
+<button data-view="calendar"><span aria-hidden="true">▦</span>Calendar</button>
+<button data-view="children"><span aria-hidden="true">◎</span>Children</button>
+<button data-view="tasks"><span aria-hidden="true">✓</span>Tasks</button>
+<button data-view="more"><span aria-hidden="true">⋯</span>More</button>
+</nav>
+<div class="rail-foot">Private by design<br><small>Fictional preview only</small></div>
+</aside>
+<main id="main" tabindex="-1">
+<header class="top"><div><p class="eyebrow">YOUR FAMILY WORKSPACE</p><h1 id="heading">Family overview</h1></div><button id="theme" class="quiet" aria-pressed="false">Dark mode</button></header>
+<p class="notice">Demo data only · Changes disappear when you reload. Do not enter personal information.</p>
+<section class="intro" aria-label="Family overview introduction"><div><p class="eyebrow">DEMO WEEK · DECEMBER 8–14, 2026</p><h2>Every important moment,<br>privately connected.</h2><p>One place to keep track of the little things and the big ones.</p></div><div class="orbit" aria-hidden="true"><span>F</span></div></section>
+<section class="filterbar" aria-label="Record filters"><div><span class="filter-label" id="scope-label">Viewing</span><div id="scope" role="group" aria-labelledby="scope-label"><button data-child="all" aria-pressed="true">Everyone</button><button data-child="a" aria-pressed="false">Child A</button><button data-child="b" aria-pressed="false">Child B</button></div></div><label class="search">Search fictional records<input type="search" id="search" maxlength="80" placeholder="Find a record"></label></section>
+<div class="workspace">
+<section class="content" aria-labelledby="section-title"><div class="section-head"><div><p class="eyebrow" id="section-kicker">YOUR WEEK AT A GLANCE</p><h2 id="section-title">Upcoming</h2></div><span id="count" class="muted" role="status" aria-live="polite"></span></div>
+<div id="records"></div><div id="extras" hidden></div></section>
+<aside class="inspector" aria-labelledby="detail-title"><p class="eyebrow">RECORD INSPECTOR</p><h2 id="detail-title">Details</h2><div id="detail"><p class="muted">Choose a record to see its context and related records.</p></div></aside>
+</div>
+<footer>Fictional prototype · No account, storage, health records or network requests.</footer>
+</main></div>
+</body></html>
