@@ -1,6 +1,7 @@
 //! Driver-neutral validation of decoded PostgreSQL fixture records.
 //! No connection, SQL execution, JSON parser, or authentication implementation.
 use crate::api::{ApiError, MAX_DUE_TIMESTAMP, MAX_PAGE_SIZE, MAX_REVISION};
+use crate::collaboration::{ChangeHistory, ChangeKind, EditOutcome, MAX_CHANGE_HISTORY};
 use crate::repository::{
     GraphNode, GraphQuery, GraphView, RecordId, RecordKind, RecordView, MAX_TITLE_BYTES,
 };
@@ -218,6 +219,53 @@ pub fn decode_graph(
     })
 }
 
+/// A future driver must map database login names to verified application account
+/// IDs, and preserve exact revision values (never floating-point JSON numbers).
+pub struct DecodedHistory {
+    pub current_revision: i64,
+    pub history: ChangeHistory,
+}
+pub fn decode_patch(expected: u64, raw: Option<(String, i64)>) -> Result<EditOutcome, ApiError> {
+    let (status, revision) = raw.ok_or(ApiError::Unavailable)?;
+    if expected == 0 || expected > MAX_REVISION || revision <= 0 {
+        return Err(ApiError::BackendUnavailable);
+    }
+    let revision = revision as u64;
+    match status.as_str() {
+        "updated" if expected < MAX_REVISION && revision == expected + 1 => {
+            Ok(EditOutcome::Updated { revision })
+        }
+        "unchanged" if revision == expected => Ok(EditOutcome::Unchanged { revision }),
+        "conflict" if revision != expected => Ok(EditOutcome::Conflict {
+            current_revision: revision,
+        }),
+        _ => Err(ApiError::BackendUnavailable),
+    }
+}
+pub fn decode_history(raw: Option<DecodedHistory>) -> Result<ChangeHistory, ApiError> {
+    let raw = raw.ok_or(ApiError::Unavailable)?;
+    let h = raw.history;
+    let bad = ApiError::BackendUnavailable;
+    if raw.current_revision <= 0 || h.changes.is_empty() || h.changes.len() > MAX_CHANGE_HISTORY {
+        return Err(bad);
+    }
+    let latest = raw.current_revision as u64;
+    let count = latest.min(MAX_CHANGE_HISTORY as u64) as usize;
+    if h.changes.len() != count || h.older_changes_omitted != (latest > MAX_CHANGE_HISTORY as u64) {
+        return Err(bad);
+    }
+    let first = latest - count as u64 + 1;
+    for (i, c) in h.changes.iter().enumerate() {
+        if c.revision != first + i as u64
+            || c.actor.0 == 0
+            || c.at > MAX_DUE_TIMESTAMP
+            || (c.revision == 1) != (c.kind == ChangeKind::Created)
+        {
+            return Err(bad);
+        }
+    }
+    Ok(h)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -436,5 +484,86 @@ mod tests {
             decode_get(RecordId(1), Some(row(1))).unwrap().id,
             RecordId(1)
         );
+    }
+    #[test]
+    fn patch_receipt_validation() {
+        for (status, rev) in [
+            ("updated", 1),
+            ("unchanged", 2),
+            ("conflict", 1),
+            ("unknown", 2),
+            ("updated", -1),
+        ] {
+            assert_eq!(
+                decode_patch(1, Some((status.into(), rev))).err(),
+                Some(ApiError::BackendUnavailable)
+            );
+        }
+        assert_eq!(decode_patch(1, None).err(), Some(ApiError::Unavailable));
+        assert_eq!(
+            decode_patch(1, Some(("updated".into(), 2))),
+            Ok(EditOutcome::Updated { revision: 2 })
+        );
+        assert_eq!(
+            decode_patch(2, Some(("conflict".into(), 1))),
+            Ok(EditOutcome::Conflict {
+                current_revision: 1
+            })
+        );
+        assert_eq!(
+            decode_patch(MAX_REVISION, Some(("unchanged".into(), i64::MAX))),
+            Ok(EditOutcome::Unchanged {
+                revision: MAX_REVISION
+            })
+        );
+    }
+    fn history(rev: i64) -> DecodedHistory {
+        use crate::{collaboration::Change, AccountId};
+        let start = (rev - 31).max(1);
+        DecodedHistory {
+            current_revision: rev,
+            history: ChangeHistory {
+                older_changes_omitted: start > 1,
+                changes: (start..=rev)
+                    .map(|n| Change {
+                        revision: n as u64,
+                        actor: AccountId(1),
+                        at: 100,
+                        kind: if n == 1 {
+                            ChangeKind::Created
+                        } else {
+                            ChangeKind::Edited {
+                                title: true,
+                                due_at: false,
+                            }
+                        },
+                    })
+                    .collect(),
+            },
+        }
+    }
+    #[test]
+    fn history_validates_contiguous_retained_revisions() {
+        assert_eq!(decode_history(Some(history(1))).unwrap().changes.len(), 1);
+        assert_eq!(
+            decode_history(Some(history(41))).unwrap().changes[0].revision,
+            10
+        );
+        assert_eq!(decode_history(None).err(), Some(ApiError::Unavailable));
+        let mut h = history(41);
+        h.history.changes.pop();
+        assert!(decode_history(Some(h)).is_err());
+        let mut h = history(41);
+        h.history.older_changes_omitted = false;
+        assert!(decode_history(Some(h)).is_err());
+        let mut h = history(2);
+        h.history.changes[1].revision = 1;
+        assert!(decode_history(Some(h)).is_err());
+        let mut h = history(2);
+        h.history.changes[1].actor = crate::AccountId(0);
+        assert!(decode_history(Some(h)).is_err());
+        let mut h = history(2);
+        h.history.changes[1].kind = ChangeKind::Created;
+        assert!(decode_history(Some(h)).is_err());
     }
 }

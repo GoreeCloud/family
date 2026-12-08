@@ -239,6 +239,7 @@ check expired_next_statement 0 "$b" "SELECT count(*) FROM family.records"
 
 # Collaboration runs after prior isolation, restore and revocation regressions.
 sql "$admin" -c "UPDATE family.grants SET revoked=false,expires_at='2100-01-01 UTC' WHERE login='$b'; UPDATE family.grants SET revoked=false WHERE login='$a' AND household_id='$h1'"
+check history_restored_current_revision 3 "$a" "SELECT family.change_history('$h1','$r1')->>'current_revision'"
 check history_restored 3 "$a" "SELECT jsonb_array_length(family.change_history('$h1','$r1')->'changes')"
 check history_read_only_denied "" "$b" "SELECT family.change_history('$h1','$r1')"
 check patch_read_only_denied "" "$b" "SELECT family.patch_record('$h1','$r1',99,true,'Denied',false,NULL)"
@@ -280,6 +281,8 @@ check history_rollback 7 "$a" "SELECT jsonb_array_length(family.change_history('
 for rev in $(seq 7 40); do
  [[ "$(sql "$a" -c "SELECT family.patch_record('$h1','$r1',$rev,true,'Revision fixture $rev',false,NULL)->>'status'")" == updated ]] || exit 1
 done
+check history_current_revision 41 "$a" "SELECT family.change_history('$h1','$r1')->>'current_revision'"
+check history_matches_latest 41 "$a" "SELECT family.change_history('$h1','$r1')#>>'{changes,31,revision}'"
 check history_bounded '32|true|10|41' "$a" "SELECT concat_ws('|',jsonb_array_length(x->'changes'),x->>'older_changes_omitted',x#>>'{changes,0,revision}',x#>>'{changes,31,revision}') FROM (SELECT family.change_history('$h1','$r1') x) q"
 sql "$admin" -c "UPDATE family.grants SET revoked=true WHERE login='$b' AND action='write'"
 check history_revoked_editor "" "$b" "SELECT family.change_history('$h1','$r1')"

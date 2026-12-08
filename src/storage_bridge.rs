@@ -1,12 +1,14 @@
 //! Driver-neutral bridge to the typed API. No concrete database connection.
 //! The port must be bound to an independently authenticated database principal.
 use crate::api::{
-    normalize_create, validate_content, validate_page, ApiError, CreateRecord, Page, PageRequest,
-    ScopedStorage, MAX_REVISION,
+    normalize_create, validate_content, validate_history_id, validate_page, validate_patch,
+    ApiError, CreateRecord, Page, PageRequest, ScopedStorage, MAX_REVISION,
 };
+use crate::collaboration::{ChangeHistory, EditOutcome, EditPatch};
 use crate::repository::{GraphQuery, GraphView, RecordId, RecordView};
 use crate::storage_contract::{
-    decode_created, decode_get, decode_graph, decode_page, decode_updated, DecodedGraph, DecodedRow,
+    decode_created, decode_get, decode_graph, decode_history, decode_page, decode_patch,
+    decode_updated, DecodedGraph, DecodedHistory, DecodedRow,
 };
 use crate::ProfileId;
 
@@ -19,6 +21,9 @@ pub struct PortFailure;
 /// Related must distinguish an unreadable origin from an empty visible page
 /// without a separate racy existence check. Mutations are never retried here.
 pub trait ScopedDatabasePort {
+    fn patch(&mut self, input: EditPatch) -> Result<Option<(String, i64)>, PortFailure>;
+    fn history(&mut self, id: RecordId) -> Result<Option<DecodedHistory>, PortFailure>;
+
     fn create(&mut self, input: CreateRecord) -> Result<Option<u128>, PortFailure>;
     fn get(&mut self, id: RecordId) -> Result<Option<DecodedRow>, PortFailure>;
     fn list(
@@ -53,6 +58,16 @@ fn backend(_: PortFailure) -> ApiError {
     ApiError::BackendUnavailable
 }
 impl<P: ScopedDatabasePort> ScopedStorage for ValidatedStorage<'_, P> {
+    fn patch(&mut self, input: EditPatch) -> Result<EditOutcome, ApiError> {
+        validate_patch(&input)?;
+        let revision = input.expected_revision;
+        decode_patch(revision, self.port.patch(input).map_err(backend)?)
+    }
+    fn history(&mut self, id: RecordId) -> Result<ChangeHistory, ApiError> {
+        validate_history_id(id)?;
+        decode_history(self.port.history(id).map_err(backend)?)
+    }
+
     fn create(&mut self, input: CreateRecord) -> Result<RecordId, ApiError> {
         let input = normalize_create(input)?;
         decode_created(self.port.create(input).map_err(backend)?)
@@ -143,6 +158,37 @@ mod tests {
         }
     }
     impl ScopedDatabasePort for FakePort {
+        fn patch(&mut self, input: EditPatch) -> Result<Option<(String, i64)>, PortFailure> {
+            self.call()?;
+            Ok(if self.denied {
+                None
+            } else {
+                Some((
+                    "updated".into(),
+                    input.expected_revision as i64 + if self.malformed { 0 } else { 1 },
+                ))
+            })
+        }
+        fn history(&mut self, _: RecordId) -> Result<Option<DecodedHistory>, PortFailure> {
+            self.call()?;
+            Ok(if self.denied {
+                None
+            } else {
+                Some(DecodedHistory {
+                    current_revision: 1,
+                    history: ChangeHistory {
+                        older_changes_omitted: false,
+                        changes: vec![crate::collaboration::Change {
+                            revision: if self.malformed { 2 } else { 1 },
+                            actor: crate::AccountId(1),
+                            at: 100,
+                            kind: crate::collaboration::ChangeKind::Created,
+                        }],
+                    },
+                })
+            })
+        }
+
         fn create(&mut self, input: CreateRecord) -> Result<Option<u128>, PortFailure> {
             self.call()?;
             assert_eq!(
@@ -367,5 +413,38 @@ mod tests {
             a.related(RecordId(2), page()).err(),
             Some(ApiError::BackendUnavailable)
         );
+    }
+    #[test]
+    fn collaboration_bridge_success_denial_malformed() {
+        for mode in 0..3 {
+            let mut p = FakePort {
+                denied: mode == 1,
+                malformed: mode == 2,
+                ..Default::default()
+            };
+            let mut a = ValidatedStorage::new(&mut p);
+            let patch = a.patch(EditPatch {
+                id: RecordId(1),
+                expected_revision: 1,
+                title: Some("New".into()),
+                due_at: None,
+            });
+            let history = a.history(RecordId(1));
+            match mode {
+                0 => {
+                    assert_eq!(patch, Ok(EditOutcome::Updated { revision: 2 }));
+                    assert_eq!(history.unwrap().changes.len(), 1);
+                }
+                1 => {
+                    assert_eq!(patch.err(), Some(ApiError::Unavailable));
+                    assert_eq!(history.err(), Some(ApiError::Unavailable));
+                }
+                _ => {
+                    assert_eq!(patch.err(), Some(ApiError::BackendUnavailable));
+                    assert_eq!(history.err(), Some(ApiError::BackendUnavailable));
+                }
+            }
+            assert_eq!(p.calls, 2);
+        }
     }
 }

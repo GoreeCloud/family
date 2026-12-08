@@ -55,3 +55,5 @@ Driver qualification milestone: isolated postgres 0.19.15 compiled on installed 
 Private multi-user collaboration: synthetic revision-bound field editing, scoped metadata history (32 entries), simultaneous-editor conflict regression, explicit no-op and conflict outcomes. 118 Rust tests (9 added). Invitations, task assignment, comments, proposals, notifications, offline synchronization, actual PostgreSQL persistence and collaboration UI remain planned; see COLLABORATION.md.
 
 Persistent collaboration fixture: 161 PostgreSQL checks (32 additional) verify atomic field patches, distinct-editor conflicts, transactional history, restore, bounded retention and current editor authorization. No production accounts or connected client.
+
+Typed collaboration integration: 124 Rust tests and 164 PostgreSQL fixture checks; Patch/History dispatch, validated receipts and current-revision history envelope, uncertain-write handling. No real driver or HTTP/UI integration.

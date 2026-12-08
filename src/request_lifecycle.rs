@@ -132,7 +132,10 @@ impl RequestGate {
             return Err(ExecutionError::Unavailable);
         }
         let request = crate::api::prepare_request(request).map_err(map_api)?;
-        let mutation = matches!(&request, Request::Create(_) | Request::Update { .. });
+        let mutation = matches!(
+            &request,
+            Request::Create(_) | Request::Update { .. } | Request::Patch(_)
+        );
         let principal = Principal {
             account: session.account,
             household: session.household,
@@ -278,6 +281,25 @@ mod tests {
         }
     }
     impl ScopedDatabasePort for Connection {
+        fn patch(
+            &mut self,
+            input: crate::collaboration::EditPatch,
+        ) -> Result<Option<(String, i64)>, PortFailure> {
+            self.call()?;
+            Ok(if self.denied {
+                None
+            } else {
+                Some(("updated".into(), input.expected_revision as i64 + 1))
+            })
+        }
+        fn history(
+            &mut self,
+            _: RecordId,
+        ) -> Result<Option<crate::storage_contract::DecodedHistory>, PortFailure> {
+            self.call()?;
+            Ok(None)
+        }
+
         fn create(&mut self, _: CreateRecord) -> Result<Option<u128>, PortFailure> {
             self.call()?;
             Ok(if self.denied { None } else { Some(1) })
@@ -539,5 +561,34 @@ mod tests {
             assert_eq!(other, Some(ExecutionError::Busy));
         });
         assert!(g.acquire(AccountId(3)).is_ok());
+    }
+    #[test]
+    fn collaboration_write_failure_is_uncertain_and_not_retried() {
+        let g = gate();
+        let mut f = Factory::new();
+        f.call_error = true;
+        let patch = || {
+            Request::Patch(crate::collaboration::EditPatch {
+                id: RecordId(1),
+                expected_revision: 1,
+                title: Some("Valid".into()),
+                due_at: None,
+            })
+        };
+        assert_eq!(
+            run(&g, &mut f, patch(), usize::MAX).err(),
+            Some(ExecutionError::OutcomeUnknown)
+        );
+        f.call_error = false;
+        assert_eq!(
+            run(&g, &mut f, patch(), 3).err(),
+            Some(ExecutionError::OutcomeUnknown)
+        );
+        assert_eq!(f.stats.calls.get(), 2);
+        assert_eq!(f.stats.drops.get(), 2);
+        assert_eq!(
+            run(&g, &mut f, Request::History { id: RecordId(1) }, 3).err(),
+            Some(ExecutionError::DeadlineExceeded)
+        );
     }
 }

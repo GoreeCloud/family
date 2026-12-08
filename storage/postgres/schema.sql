@@ -424,16 +424,19 @@ END;
 $$;
 CREATE FUNCTION family.change_history(h uuid,r uuid)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
-DECLARE history jsonb; first_revision bigint;
+DECLARE history jsonb; first_revision bigint; current_revision bigint;
 BEGIN
  IF current_setting('transaction_isolation')<>'read committed' THEN RETURN NULL; END IF;
  IF NOT EXISTS(SELECT 1 FROM family.memberships m WHERE m.household_id=h AND m.login=session_user) THEN RETURN NULL; END IF;
  PERFORM 1 FROM family.households WHERE id=h FOR SHARE;
  IF NOT family.can_access(h,r,'read') OR NOT family.can_access(h,r,'write') THEN RETURN NULL; END IF;
  SELECT coalesce(jsonb_agg(jsonb_build_object('revision',c.revision,'actor',c.actor,'at',c.changed_at,'kind',c.kind,
- 'title_changed',c.title_changed,'due_changed',c.due_changed) ORDER BY c.revision),'[]'::jsonb),min(c.revision)
- INTO history,first_revision FROM family.record_changes c WHERE c.household_id=h AND c.record_id=r;
- RETURN jsonb_build_object('changes',history,'older_changes_omitted',coalesce(first_revision>1,false));
+ 'title_changed',c.title_changed,'due_changed',c.due_changed) ORDER BY c.revision) FILTER (WHERE c.revision IS NOT NULL),'[]'::jsonb),min(c.revision),rec.revision
+ INTO history,first_revision,current_revision
+ FROM family.records rec LEFT JOIN family.record_changes c ON c.household_id=rec.household_id AND c.record_id=rec.id
+ WHERE rec.household_id=h AND rec.id=r GROUP BY rec.revision;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ RETURN jsonb_build_object('current_revision',current_revision,'changes',history,'older_changes_omitted',coalesce(first_revision>1,false));
 END;
 $$;
 REVOKE ALL ON FUNCTION family.patch_record(uuid,uuid,bigint,boolean,text,boolean,timestamptz),family.change_history(uuid,uuid) FROM PUBLIC;

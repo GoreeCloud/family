@@ -1,4 +1,5 @@
 //! Transport-neutral synthetic API contract. No HTTP listener or production identity.
+use crate::collaboration::{ChangeHistory, EditOutcome, EditPatch};
 use crate::repository::{
     GraphQuery, GraphView, NewRecord, RecordId, RecordKind, RecordView, Repository, StoreError,
     MAX_TITLE_BYTES,
@@ -36,6 +37,10 @@ pub struct CreateRecord {
 }
 
 pub enum Request {
+    Patch(EditPatch),
+    History {
+        id: RecordId,
+    },
     Create(CreateRecord),
     Graph {
         query: GraphQuery,
@@ -59,6 +64,8 @@ pub enum Request {
     },
 }
 pub enum Response {
+    Patched(EditOutcome),
+    History(ChangeHistory),
     Created { id: RecordId, revision: u64 },
     Graph(GraphView),
     Record(RecordView),
@@ -77,6 +84,8 @@ pub enum ApiError {
 /// Future SQL implementation must bind parameters, not interpolate user input,
 /// and must preserve unavailable semantics for missing, denied and stale writes.
 pub trait ScopedStorage {
+    fn patch(&mut self, input: EditPatch) -> Result<EditOutcome, ApiError>;
+    fn history(&mut self, id: RecordId) -> Result<ChangeHistory, ApiError>;
     /// The adapter allocates the identifier, not the request.
     fn create(&mut self, input: CreateRecord) -> Result<RecordId, ApiError>;
     fn graph(&mut self, query: GraphQuery) -> Result<GraphView, ApiError>;
@@ -125,9 +134,37 @@ pub(crate) fn normalize_create(mut input: CreateRecord) -> Result<CreateRecord, 
     Ok(input)
 }
 
+pub(crate) fn validate_patch(input: &EditPatch) -> Result<(), ApiError> {
+    if input.id.0 == 0
+        || input.expected_revision == 0
+        || input.expected_revision > MAX_REVISION
+        || (input.title.is_none() && input.due_at.is_none())
+    {
+        return Err(ApiError::InvalidRequest);
+    }
+    validate_content(
+        input.title.as_deref().unwrap_or("unchanged"),
+        input.due_at.flatten(),
+    )
+}
+pub(crate) fn validate_history_id(id: RecordId) -> Result<(), ApiError> {
+    if id.0 == 0 {
+        Err(ApiError::InvalidRequest)
+    } else {
+        Ok(())
+    }
+}
 /// Validate and normalize before acquiring a database connection.
 pub(crate) fn prepare_request(request: Request) -> Result<Request, ApiError> {
     match request {
+        Request::Patch(ref input) => {
+            validate_patch(input)?;
+            Ok(request)
+        }
+        Request::History { id } => {
+            validate_history_id(id)?;
+            Ok(request)
+        }
         Request::Create(input) => normalize_create(input).map(Request::Create),
         Request::Graph { query } if !query.valid() => Err(ApiError::InvalidRequest),
         Request::List { page, .. } | Request::Related { page, .. } => {
@@ -153,6 +190,14 @@ pub(crate) fn prepare_request(request: Request) -> Result<Request, ApiError> {
 /// Validation occurs before storage access. Public error mapping must be uniform.
 pub fn dispatch(storage: &mut impl ScopedStorage, request: Request) -> Result<Response, ApiError> {
     match request {
+        Request::Patch(input) => {
+            validate_patch(&input)?;
+            storage.patch(input).map(Response::Patched)
+        }
+        Request::History { id } => {
+            validate_history_id(id)?;
+            storage.history(id).map(Response::History)
+        }
         Request::Create(input) => {
             let input = normalize_create(input)?;
             let id = storage.create(input)?;
@@ -240,6 +285,19 @@ impl<'a> FixtureAdapter<'a> {
     }
 }
 impl ScopedStorage for FixtureAdapter<'_> {
+    fn patch(&mut self, input: EditPatch) -> Result<EditOutcome, ApiError> {
+        validate_patch(&input)?;
+        self.repository
+            .collaborative_edit(self.session, input, self.now)
+            .map_err(unavailable)
+    }
+    fn history(&mut self, id: RecordId) -> Result<ChangeHistory, ApiError> {
+        validate_history_id(id)?;
+        self.repository
+            .change_history(self.session, id, self.now)
+            .map_err(unavailable)
+    }
+
     fn create(&mut self, input: CreateRecord) -> Result<RecordId, ApiError> {
         let input = normalize_create(input)?;
         let id = self
@@ -563,6 +621,13 @@ mod tests {
     fn invalid_input_never_calls_storage() {
         struct Unreachable;
         impl ScopedStorage for Unreachable {
+            fn patch(&mut self, _: EditPatch) -> Result<EditOutcome, ApiError> {
+                panic!("storage called")
+            }
+            fn history(&mut self, _: RecordId) -> Result<ChangeHistory, ApiError> {
+                panic!("storage called")
+            }
+
             fn create(&mut self, _: CreateRecord) -> Result<RecordId, ApiError> {
                 panic!("storage called")
             }
@@ -1012,5 +1077,81 @@ mod tests {
             );
         }
         assert_eq!(r.list(&s, None, 10).len(), 5);
+    }
+    #[test]
+    fn typed_collaboration_conflict_and_history() {
+        let mut r = setup();
+        let s = session(A, H);
+        let mut a = FixtureAdapter::new(&mut r, &s, 11);
+        let patch = |revision| {
+            Request::Patch(EditPatch {
+                id: RecordId(1),
+                expected_revision: revision,
+                title: Some("Reviewed fixture".into()),
+                due_at: None,
+            })
+        };
+        assert!(matches!(
+            dispatch(&mut a, patch(1)).unwrap(),
+            Response::Patched(EditOutcome::Updated { revision: 2 })
+        ));
+        assert!(matches!(
+            dispatch(&mut a, patch(1)).unwrap(),
+            Response::Patched(EditOutcome::Conflict {
+                current_revision: 2
+            })
+        ));
+        assert!(matches!(
+            dispatch(&mut a, patch(2)).unwrap(),
+            Response::Patched(EditOutcome::Unchanged { revision: 2 })
+        ));
+        assert!(
+            matches!(dispatch(&mut a,Request::History{id:RecordId(1)}).unwrap(),Response::History(h) if h.changes.len()==2)
+        );
+        let s = session(B, H);
+        let mut b = FixtureAdapter::new(&mut r, &s, 11);
+        assert_eq!(err(dispatch(&mut b, patch(1))), ApiError::Unavailable);
+        assert_eq!(
+            err(dispatch(&mut b, Request::History { id: RecordId(1) })),
+            ApiError::Unavailable
+        );
+    }
+    #[test]
+    fn collaboration_request_validation() {
+        for input in [
+            EditPatch {
+                id: RecordId(0),
+                expected_revision: 1,
+                title: Some("Valid".into()),
+                due_at: None,
+            },
+            EditPatch {
+                id: RecordId(1),
+                expected_revision: 0,
+                title: Some("Valid".into()),
+                due_at: None,
+            },
+            EditPatch {
+                id: RecordId(1),
+                expected_revision: 1,
+                title: None,
+                due_at: None,
+            },
+            EditPatch {
+                id: RecordId(1),
+                expected_revision: 1,
+                title: None,
+                due_at: Some(Some(MAX_DUE_TIMESTAMP + 1)),
+            },
+        ] {
+            assert!(matches!(
+                prepare_request(Request::Patch(input)),
+                Err(ApiError::InvalidRequest)
+            ));
+        }
+        assert!(matches!(
+            prepare_request(Request::History { id: RecordId(0) }),
+            Err(ApiError::InvalidRequest)
+        ));
     }
 }
