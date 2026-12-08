@@ -1,6 +1,8 @@
 //! Synthetic, in-memory policy model; not a production authentication boundary.
 #![forbid(unsafe_code)]
 
+pub mod repository;
+
 use std::collections::BTreeSet;
 
 macro_rules! id {

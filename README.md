@@ -4,7 +4,7 @@
 
 A planned open-source, local-first, self-hosted family organizer and personal records platform. Family profiles, calendars, tasks, reminders, notes, personal health and injury histories, identity and document vaults, and life timelines. The intended clients are an installable web application and native Android.
 
-Status: experimental synthetic Rust authorization foundation (0.1.0-dev). No production authentication, storage, service, UI, deployment, or security certification. Do not use this repository to store actual personal or medical records.
+Status: experimental synthetic Rust authorization and record repository foundation (0.1.0-dev). No production authentication, storage, service, UI, deployment, or security certification. Do not use this repository to store actual personal or medical records.
 
 - [Roadmap](docs/ROADMAP.md)
 - [Features](docs/FEATURES.md)
