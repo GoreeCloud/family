@@ -63,3 +63,5 @@ Sharing Pass foundation: account-bound, confirmed, time-limited child/category V
 Privacy Preview and cascading authority withdrawal: 139 Rust tests (6 added). Minimal pass-only impact, full-scope source separation, issuer withdrawal cascades, unrelated permissions preserved, and view-pass/write-only escalation prevention. Synthetic repository only; SQL provenance parity and actual invitation persistence remain outstanding.
 
 Persistent Sharing Pass fixture: 201 PostgreSQL checks (37 added), separate authorization provenance, private fixture identity/step-up data, account-bound offer/status/accept/revoke, serialized acceptance, issuer grant/admin cascade and selected record creation/edit/history. No production invitation service; recipient withdrawal/rejoin policy, expiry/restore qualification, SQL Privacy Preview and typed invitation integration outstanding.
+
+Access Review Center and persistent Privacy Preview: 233 PostgreSQL checks (32 added); withdrawal/rejoining, account deactivation/reactivation, stale/future verification, actual expiry and active-pass logical restore tested. No connected UI or production authority synchronization.

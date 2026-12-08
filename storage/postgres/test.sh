@@ -344,4 +344,61 @@ sql "$admin" -c "DELETE FROM family.sharing_admins WHERE household_id='$h1' AND 
 check pass_cascade_admin revoked "$b" "SELECT family.pass_status('$h1','$pass3')->>'state'"
 check pass_cascade_admin_access 0 "$b" "SELECT count(*) FROM family.records WHERE id='$r2'"
 
+# Access Review, Privacy Preview and withdrawal/rejoining lifecycle.
+sql "$admin" -c "INSERT INTO family.sharing_admins VALUES ('$h1','$a'); UPDATE family.sharing_step_up SET verified_at=clock_timestamp()"
+pass4="$(sql "$a" -c "SELECT family.offer_pass('$h1','$b',ARRAY['$p2'::uuid],ARRAY['schedule'],ARRAY[true],60,3600,true)")"
+[[ "$pass4" =~ ^[0-9a-f-]{36}$ ]]
+check review_owner_has_pass t "$a" "SELECT EXISTS(SELECT 1 FROM jsonb_array_elements(family.access_review('$h1')) e WHERE e->>'id'='$pass4')"
+check review_recipient_has_pass t "$b" "SELECT EXISTS(SELECT 1 FROM jsonb_array_elements(family.access_review('$h1')) e WHERE e->>'id'='$pass4')"
+check review_stranger_empty '[]' "$c" "SELECT family.access_review('$h1')"
+check preview_recipient_denied "" "$b" "SELECT family.privacy_preview('$h1','$pass4')"
+check preview_other_tenant_denied "" "$a" "SELECT family.privacy_preview('$h2','$pass4')"
+check preview_selected_edit t "$a" "SELECT EXISTS(SELECT 1 FROM jsonb_array_elements(family.privacy_preview('$h1','$pass4')) e WHERE e->>'id'='$r2' AND e->>'can_edit'='true')"
+check preview_shared_excluded f "$a" "SELECT EXISTS(SELECT 1 FROM jsonb_array_elements(family.privacy_preview('$h1','$pass4')) e WHERE e->>'id'='$r3')"
+check preview_no_title f "$a" "SELECT EXISTS(SELECT 1 FROM jsonb_array_elements(family.privacy_preview('$h1','$pass4')) e WHERE e?'title')"
+sql "$admin" -c "UPDATE family.sharing_step_up SET verified_at=clock_timestamp()-interval '301 seconds' WHERE login='$b'"
+check review_stale_stepup "" "$b" "SELECT family.access_review('$h1')"
+check accept_stale_stepup "" "$b" "SELECT family.accept_pass('$h1','$pass4',1,true)"
+sql "$admin" -c "UPDATE family.sharing_step_up SET verified_at=clock_timestamp()+interval '60 seconds' WHERE login='$b'"
+check accept_future_stepup "" "$b" "SELECT family.accept_pass('$h1','$pass4',1,true)"
+sql "$admin" -c "UPDATE family.sharing_step_up SET verified_at=clock_timestamp() WHERE login='$b'"
+check withdraw_pass_accept 2 "$b" "SELECT family.accept_pass('$h1','$pass4',1,true)"
+check preview_accepted_denied "" "$a" "SELECT family.privacy_preview('$h1','$pass4')"
+# Restore an active pass and all its private authorization metadata into another empty fixture DB.
+docker exec "$cid" createdb -U postgres family_pass_restore
+docker exec "$cid" pg_dump -U postgres "$db" | docker exec -i "$cid" psql -X -v ON_ERROR_STOP=1 -q -U postgres -d family_pass_restore >/dev/null
+db=family_pass_restore
+check pass_restored_active accepted "$b" "SELECT family.pass_status('$h1','$pass4')->>'state'"
+check pass_restored_access 1 "$b" "SELECT count(*) FROM family.records WHERE id='$r2'"
+# Remove base grants before membership deletion because the original FK is restrictive.
+sql "$admin" -c "DELETE FROM family.grants WHERE household_id='$h1' AND login='$b'; DELETE FROM family.memberships WHERE household_id='$h1' AND login='$b'"
+check membership_withdraw_access 0 "$b" "SELECT count(*) FROM family.records"
+check membership_withdraw_old_attestation "" "$b" "SELECT family.pass_status('$h1','$pass4')"
+sql "$admin" -c "INSERT INTO family.memberships VALUES ('$h1','$b'); INSERT INTO family.sharing_step_up VALUES ('$h1','$b',clock_timestamp())"
+check membership_rejoin_revoked revoked "$b" "SELECT family.pass_status('$h1','$pass4')->>'state'"
+check membership_rejoin_no_access 0 "$b" "SELECT count(*) FROM family.records"
+check membership_rejoin_no_reaccept "" "$b" "SELECT family.accept_pass('$h1','$pass4',1,true)"
+pass5="$(sql "$a" -c "SELECT family.offer_pass('$h1','$b',ARRAY['$p2'::uuid],ARRAY['schedule'],ARRAY[true],60,3600,true)")"
+[[ "$pass5" =~ ^[0-9a-f-]{36}$ ]]
+check account_pass_accept 2 "$b" "SELECT family.accept_pass('$h1','$pass5',1,true)"
+sql "$admin" -c "UPDATE family.sharing_accounts SET active=false WHERE login='$b'"
+check inactive_account_no_access 0 "$b" "SELECT count(*) FROM family.records"
+check inactive_account_no_review "" "$b" "SELECT family.access_review('$h1')"
+check inactive_account_no_invite "" "$a" "SELECT family.offer_pass('$h1','$b',ARRAY['$p2'::uuid],ARRAY['schedule'],ARRAY[true],60,3600,true)"
+sql "$admin" -c "UPDATE family.sharing_accounts SET active=true WHERE login='$b'; INSERT INTO family.sharing_step_up VALUES ('$h1','$b',clock_timestamp())"
+check account_reactivation_pass_revoked revoked "$b" "SELECT family.pass_status('$h1','$pass5')->>'state'"
+check account_reactivation_no_access 0 "$b" "SELECT count(*) FROM family.records"
+pass6="$(sql "$a" -c "SELECT family.offer_pass('$h1','$b',ARRAY['$p2'::uuid],ARRAY['schedule'],ARRAY[false],1,3,true)")"
+[[ "$pass6" =~ ^[0-9a-f-]{36}$ ]]
+sleep 2
+check offer_expired_state expired "$b" "SELECT family.pass_status('$h1','$pass6')->>'state'"
+check offer_expired_accept_denied "" "$b" "SELECT family.accept_pass('$h1','$pass6',1,true)"
+pass7="$(sql "$a" -c "SELECT family.offer_pass('$h1','$b',ARRAY['$p2'::uuid],ARRAY['schedule'],ARRAY[false],4,6,true)")"
+[[ "$pass7" =~ ^[0-9a-f-]{36}$ ]]
+check access_expiring_accept 2 "$b" "SELECT family.accept_pass('$h1','$pass7',1,true)"
+check access_expiring_visible 1 "$b" "SELECT count(*) FROM family.records WHERE id='$r2'"
+sleep 7
+check access_expired_state expired "$b" "SELECT family.pass_status('$h1','$pass7')->>'state'"
+check access_expired_denied 0 "$b" "SELECT count(*) FROM family.records WHERE id='$r2'"
+
 printf 'Verified %s PostgreSQL contract checks\n' "$count"
