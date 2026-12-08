@@ -71,6 +71,7 @@ check prepared_parameters 1 "$b" "PREPARE fixture_page(uuid,uuid,uuid,integer) A
 denied direct_update_forbidden "$a" "UPDATE family.records SET title='Blocked'" 42501
 denied grant_table_private "$b" 'SELECT * FROM family.grants' 42501
 denied cross_household_child_fk "$admin" "INSERT INTO family.record_children(household_id,record_id,profile_id) VALUES ('$h1','$r1','$p3')" 23503
+check create_active_read_only_denied "" "$b" "SELECT family.create_record('$h1','appointment','child',ARRAY['00000000-0000-0000-0000-000000000011'::uuid],'Denied',NULL)"
 check read_only_cas_denied "" "$b" "SELECT family.update_record('$h1','$r1',1,'Blocked',NULL)"
 check cross_household_cas_denied "" "$a" "SELECT family.update_record('$h2','$r1',1,'Blocked',NULL)"
 check cas_success 2 "$a" "SELECT family.update_record('$h1','$r1',1,'Updated synthetic',NULL)"
@@ -113,6 +114,36 @@ sql "$admin" -c "UPDATE family.grants SET revoked=true WHERE login='$b'"
 check revoked_visibility 0 "$b" 'SELECT count(*) FROM family.records'
 sql "$admin" -c "UPDATE family.grants SET revoked=false,expires_at='2001-01-01 UTC' WHERE login='$b'"
 check expired_visibility 0 "$b" 'SELECT count(*) FROM family.records'
+# Protected creation checks (after previous revocation/expiry checks).
+p1=00000000-0000-0000-0000-000000000011
+p2=00000000-0000-0000-0000-000000000012
+check create_expired_grant_denied "" "$b" "SELECT family.create_record('$h1','appointment','child',ARRAY['$p1'::uuid],'Denied',NULL)"
+check create_cross_tenant "" "$a" "SELECT family.create_record('$h2','note','child',ARRAY['$p3'::uuid],'Denied',NULL)"
+check create_foreign_child "" "$a" "SELECT family.create_record('$h1','note','child',ARRAY['$p3'::uuid],'Denied',NULL)"
+check create_revoked_write "" "$a" "SELECT family.create_record('$h1','appointment','child',ARRAY['$p1'::uuid],'Denied',NULL)"
+check create_shared_revoked "" "$a" "SELECT family.create_record('$h1','event','child',ARRAY['$p1'::uuid,'$p2'::uuid],'Denied',NULL)"
+check create_empty_scope "" "$a" "SELECT family.create_record('$h1','note','child',ARRAY[]::uuid[],'Denied',NULL)"
+check create_multidimensional_scope "" "$a" "SELECT family.create_record('$h1','note','child',ARRAY[ARRAY['$p1'::uuid,'$p2'::uuid]],'Denied',NULL)"
+check create_null_scope_member "" "$a" "SELECT family.create_record('$h1','note','child',ARRAY['$p1'::uuid,NULL],'Denied',NULL)"
+check create_duplicate_scope "" "$a" "SELECT family.create_record('$h1','note','child',ARRAY['$p1'::uuid,'$p1'::uuid],'Denied',NULL)"
+check create_mixed_scope "" "$a" "SELECT family.create_record('$h1','note','household',ARRAY['$p1'::uuid],'Denied',NULL)"
+check create_invalid_kind "" "$a" "SELECT family.create_record('$h1','health','child',ARRAY['$p1'::uuid],'Denied',NULL)"
+check create_invalid_date "" "$a" "SELECT family.create_record('$h1','note','child',ARRAY['$p1'::uuid],'Denied','infinity')"
+check create_invalid_title "" "$a" "SELECT family.create_record('$h1','note','child',ARRAY['$p1'::uuid],'',NULL)"
+denied create_non_read_committed "$a" "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT family.create_record('$h1','note','child',ARRAY['$p1'::uuid],'Denied',NULL)" 25000
+denied direct_create_forbidden "$a" "INSERT INTO family.records(household_id,id,kind,scope_kind,title) VALUES ('$h1','$r5','note','household','Denied')" 42501
+check create_rejections_no_rows 4 "$a" "SELECT count(*) FROM family.records WHERE household_id='$h1'"
+new_id="$(sql "$a" -c "SELECT family.create_record('$h1','note','child',ARRAY['$p1'::uuid,'$p2'::uuid],'Created synthetic note','2026-12-08 12:00 UTC')")"
+[[ "$new_id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { echo 'FAIL generated ID'; exit 1; }
+check create_shared_note 'note|1|Created synthetic note' "$a" "SELECT kind,revision,title FROM family.records WHERE id='$new_id'"
+check create_associations 2 "$a" "SELECT count(*) FROM family.record_children WHERE record_id='$new_id'"
+check create_hidden_other_tenant 0 "$c" "SELECT count(*) FROM family.records WHERE id='$new_id'"
+check create_hidden_restricted 0 "$b" "SELECT count(*) FROM family.records WHERE id='$new_id'"
+household_id="$(sql "$a" -c "SELECT family.create_record('$h1','task','household',ARRAY[]::uuid[],'Created household fixture',NULL)")"
+[[ "$household_id" =~ ^[0-9a-f-]{36}$ ]] || { echo 'FAIL household creation'; exit 1; }
+check create_household_scope household "$a" "SELECT scope_kind FROM family.records WHERE id='$household_id'"
+check create_household_no_children 0 "$a" "SELECT count(*) FROM family.record_children WHERE record_id='$household_id'"
+
 # Independent logical restore to a second empty database, same isolated cluster/roles.
 docker exec "$cid" createdb -U postgres family_restore
 docker exec "$cid" pg_dump -U postgres "$db" | docker exec -i "$cid" psql -X -v ON_ERROR_STOP=1 -q -U postgres -d family_restore >/dev/null

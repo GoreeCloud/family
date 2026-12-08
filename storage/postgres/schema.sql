@@ -201,4 +201,51 @@ $$;
 REVOKE ALL ON FUNCTION family.record_page(uuid,uuid,uuid,integer),family.related_page(uuid,uuid,uuid,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION family.record_page(uuid,uuid,uuid,integer),family.related_page(uuid,uuid,uuid,integer)
  TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
+-- Protected record creation. No client-selected record ID or direct table write.
+CREATE FUNCTION family.create_record(h uuid,new_kind text,new_scope text,children uuid[],new_title text,new_due timestamptz)
+RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,family AS $$
+DECLARE new_id uuid; record_class text; scopes uuid[]; zero_id constant uuid:='00000000-0000-0000-0000-000000000000';
+BEGIN
+ IF current_setting('transaction_isolation')<>'read committed' THEN
+  RAISE EXCEPTION 'read committed required' USING ERRCODE='25000';
+ END IF;
+ IF children IS NULL OR (cardinality(children)>0 AND array_ndims(children)<>1) THEN RETURN NULL; END IF;
+ IF h IS NULL OR new_kind IS NULL OR new_kind NOT IN ('appointment','event','task','note','reminder')
+ OR new_scope IS NULL OR new_scope NOT IN ('household','child')
+ OR cardinality(children)>64 OR array_position(children,NULL) IS NOT NULL
+ OR (new_scope='household' AND cardinality(children)<>0)
+ OR (new_scope='child' AND cardinality(children)=0)
+ OR zero_id=ANY(children)
+ OR (SELECT count(DISTINCT x) FROM unnest(children) x)<>cardinality(children)
+ OR new_title IS NULL OR octet_length(new_title) NOT BETWEEN 1 AND 240
+ OR btrim(new_title)='' OR new_title ~ '[[:cntrl:]]'
+ OR (new_due IS NOT NULL AND (NOT isfinite(new_due) OR new_due<'1970-01-01 UTC'::timestamptz OR new_due>'9999-12-31 23:59:59 UTC'::timestamptz OR new_due<>date_trunc('second',new_due)))
+ THEN RETURN NULL; END IF;
+ IF NOT EXISTS (SELECT 1 FROM family.memberships m WHERE m.household_id=h AND m.login=session_user)
+ THEN RETURN NULL; END IF;
+ -- Exclusive lock serializes new records and scope/grant changes.
+ PERFORM 1 FROM family.households WHERE id=h FOR UPDATE;
+ IF NOT FOUND OR NOT EXISTS (SELECT 1 FROM family.memberships m WHERE m.household_id=h AND m.login=session_user)
+ THEN RETURN NULL; END IF;
+ record_class:=CASE WHEN new_kind='task' THEN 'task' WHEN new_kind='note' THEN 'note' ELSE 'schedule' END;
+ scopes:=CASE WHEN new_scope='household' THEN ARRAY[zero_id] ELSE children END;
+ IF EXISTS(SELECT 1 FROM unnest(children) x WHERE NOT EXISTS(SELECT 1 FROM family.profiles p WHERE p.household_id=h AND p.id=x))
+ OR EXISTS(SELECT 1 FROM unnest(scopes) x CROSS JOIN (VALUES ('read'),('write')) required(action)
+ WHERE NOT EXISTS(SELECT 1 FROM family.grants g WHERE g.household_id=h AND g.login=session_user AND g.scope_id=x
+ AND g.class=record_class AND g.action=required.action AND NOT g.revoked
+ AND g.starts_at<=clock_timestamp() AND clock_timestamp()<g.expires_at))
+ THEN RETURN NULL; END IF;
+ IF (SELECT count(*) FROM family.records r WHERE r.household_id=h)>=256 THEN RETURN NULL; END IF;
+ new_id:=gen_random_uuid();
+ INSERT INTO family.records(household_id,id,kind,scope_kind,title,due_at)
+ VALUES(h,new_id,new_kind,new_scope,new_title,new_due);
+ INSERT INTO family.record_children(household_id,record_id,profile_id)
+ SELECT h,new_id,x FROM unnest(children) x;
+ RETURN new_id;
+END;
+$$;
+REVOKE ALL ON FUNCTION family.create_record(uuid,text,text,uuid[],text,timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION family.create_record(uuid,text,text,uuid[],text,timestamptz)
+ TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
 COMMIT;

@@ -33,3 +33,5 @@ Scoped Emergency Information Card: synthetic Rust all-or-nothing field projectio
 Fictional document inbox: trusted source candidates, source/destination grants, explicit revision-bound review, terminal reject, acceptance through existing synthetic repository, source receipt and separate web prototype. 63 Rust and 50 frontend model tests passed; OCR, real files, persistence, durable provenance, API transport and browser runtime remain unimplemented/unqualified.
 
 Lifetime Profile Transfer: experimental metadata-only policy with fixed recipient binding, explicit single-child selection, exact record revisions, step-up, recipient acceptance, revocation and completion revalidation. 72 Rust and 50 existing frontend model tests passed. No real data transfer, UI, ownership changes, legal eligibility decisions, durable consent, authenticated API or storage.
+
+Protected PostgreSQL creation: 70 isolated checks passed with PostgreSQL 18.7, including 23 additional creation checks and restored newly created records. No live server, direct Rust database connection, API creation endpoint or actual data.
