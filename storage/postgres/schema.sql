@@ -131,13 +131,45 @@ SET search_path=pg_catalog,family AS $$
  );
 $$;
 REVOKE ALL ON FUNCTION family.can_access(uuid,uuid,text) FROM PUBLIC;
+-- Statement-snapshot read policy. Older transaction snapshots are denied.
+-- Write functions retain a separate fresh-clock, private authorization helper.
+CREATE FUNCTION family.can_read(h uuid,r uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path=pg_catalog,family AS $$
+ SELECT EXISTS (
+  SELECT 1 FROM family.records rec
+  WHERE rec.household_id=h AND rec.id=r
+    AND current_setting('transaction_isolation')='read committed'
+    AND EXISTS (SELECT 1 FROM family.memberships m WHERE m.household_id=h AND m.login=session_user)
+    AND (
+      (rec.scope_kind='household' AND EXISTS (
+        SELECT 1 FROM family.grants g WHERE g.household_id=h AND g.login=session_user
+          AND g.scope_id='00000000-0000-0000-0000-000000000000'
+          AND g.class=rec.class AND g.action='read' AND NOT g.revoked
+          AND g.starts_at<=statement_timestamp() AND statement_timestamp()<g.expires_at
+      ))
+      OR
+      (rec.scope_kind='child' AND EXISTS (
+        SELECT 1 FROM family.record_children c WHERE c.household_id=h AND c.record_id=r
+      ) AND NOT EXISTS (
+        SELECT 1 FROM family.record_children c WHERE c.household_id=h AND c.record_id=r
+        AND NOT EXISTS (
+          SELECT 1 FROM family.grants g WHERE g.household_id=h AND g.login=session_user
+          AND g.scope_id=c.profile_id AND g.class=rec.class AND g.action='read'
+          AND NOT g.revoked AND g.starts_at<=statement_timestamp() AND statement_timestamp()<g.expires_at
+        )
+      ))
+    )
+ );
+$$;
+REVOKE ALL ON FUNCTION family.can_read(uuid,uuid) FROM PUBLIC;
 ALTER TABLE family.records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE family.record_children ENABLE ROW LEVEL SECURITY;
 ALTER TABLE family.links ENABLE ROW LEVEL SECURITY;
-CREATE POLICY visible_records ON family.records FOR SELECT USING (family.can_access(household_id,id,'read'));
-CREATE POLICY visible_children ON family.record_children FOR SELECT USING (family.can_access(household_id,record_id,'read'));
+CREATE POLICY visible_records ON family.records FOR SELECT USING (family.can_read(household_id,id));
+CREATE POLICY visible_children ON family.record_children FOR SELECT USING (family.can_read(household_id,record_id));
 CREATE POLICY visible_links ON family.links FOR SELECT USING (
- family.can_access(household_id,a,'read') AND family.can_access(household_id,b,'read')
+ family.can_read(household_id,a) AND family.can_read(household_id,b)
 );
 -- Deliberately no direct INSERT/UPDATE/DELETE permission for fixture logins.
 -- One atomic compare-and-swap. No distinction between hidden, absent or stale.
@@ -167,12 +199,12 @@ $$;
 REVOKE ALL ON FUNCTION family.update_record(uuid,uuid,bigint,text,timestamptz) FROM PUBLIC;
 GRANT USAGE ON SCHEMA family TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
 GRANT SELECT ON family.records,family.record_children,family.links TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
-GRANT EXECUTE ON FUNCTION family.can_access(uuid,uuid,text),family.update_record(uuid,uuid,bigint,text,timestamptz) TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
+GRANT EXECUTE ON FUNCTION family.can_read(uuid,uuid),family.update_record(uuid,uuid,bigint,text,timestamptz) TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
 -- Invoker functions keep existing row policies active; no principal overrides.
 -- Return at most page_size+1 visible records for continuation detection.
 CREATE FUNCTION family.record_page(h uuid, child uuid, after_id uuid, page_size integer)
 RETURNS TABLE(id uuid,kind text,scope_kind text,profile_ids uuid[],revision bigint,title text,due_at timestamptz)
-LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,family AS $$
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,family AS $$
  SELECT r.id,r.kind,r.scope_kind,
  ARRAY(SELECT c.profile_id FROM family.record_children c
        WHERE c.household_id=r.household_id AND c.record_id=r.id ORDER BY c.profile_id),
@@ -186,7 +218,7 @@ LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,family AS $$
 $$;
 CREATE FUNCTION family.related_page(h uuid, source_id uuid, after_id uuid, page_size integer)
 RETURNS TABLE(id uuid,kind text,scope_kind text,profile_ids uuid[],revision bigint,title text,due_at timestamptz)
-LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,family AS $$
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,family AS $$
  SELECT r.id,r.kind,r.scope_kind,
  ARRAY(SELECT c.profile_id FROM family.record_children c
        WHERE c.household_id=r.household_id AND c.record_id=r.id ORDER BY c.profile_id),

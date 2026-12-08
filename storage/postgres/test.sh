@@ -10,7 +10,7 @@ work="$(mktemp -d)"
 cid=""
 cleanup() {
   if [[ -n "$cid" ]]; then docker rm -f "$cid" >/dev/null; fi
-  rm -f "$work/a" "$work/b" "$work/revoke" "$work/writer"; rmdir "$work"
+  rm -f "$work/a" "$work/b" "$work/revoke" "$work/writer" "$work/reader"; rmdir "$work"
 }
 trap cleanup EXIT
 cid="$(docker run -d --rm --name "$name" --pull never --network none --memory 512m --cpus 1 --pids-limit 128 --tmpfs /var/lib/postgresql:rw,nosuid,nodev,size=256m -e POSTGRES_HOST_AUTH_METHOD=trust "$image" -c listen_addresses='' -c log_statement=none)"
@@ -206,5 +206,35 @@ check related_result_order "$r2|$r5" "$a" "SELECT concat_ws('|',g#>>'{0,id}',g#>
 check related_result_cursor "$r5" "$a" "SELECT family.related_result('$h1','$r1','$r2',1)#>>'{0,id}'"
 check related_result_hidden_no_lookahead 1 "$b" "SELECT jsonb_array_length(family.related_result('$h1','$r1',NULL,1))"
 check related_result_scope_projection "$p1" "$b" "SELECT family.related_result('$h1','$r1',NULL,1)#>>'{0,profile_ids,0}'"
+
+# Read policies use one statement snapshot and one statement-start time.
+denied private_write_authorizer "$b" "SELECT family.can_access('$h1','$r1','write')" 42501
+check read_helper_visible t "$b" "SELECT family.can_read('$h1','$r1')"
+check read_helper_hidden f "$b" "SELECT family.can_read('$h1','$r2')"
+check repeatable_read_denied 0 "$b" "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) FROM family.records; COMMIT"
+check serializable_read_denied 0 "$b" "BEGIN ISOLATION LEVEL SERIALIZABLE; SELECT count(*) FROM family.record_page('$h1',NULL,NULL,50); COMMIT"
+check repeatable_read_related_denied "" "$b" "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT family.related_result('$h1','$r1',NULL,50); COMMIT"
+check repeatable_read_graph_denied "" "$b" "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT family.record_graph('$h1','$r1',NULL,2,32); COMMIT"
+# Gate ensures the reader statement starts before the administrator commits.
+# A delayed statement sees its original grant snapshot, the next statement denies.
+sql "$b" -c "SET application_name='family-reader-fixture'; SET statement_timeout='10s'; WITH gate AS MATERIALIZED (SELECT '$r1'::uuid AS id,pg_sleep(3)) SELECT jsonb_array_length(family.related_result('$h1',gate.id,NULL,50)) FROM gate" >"$work/reader" &
+pid_reader=$!
+ready=0
+for i in $(seq 1 25); do
+ if [[ "$(sql "$admin" -c "SELECT count(*) FROM pg_stat_activity WHERE application_name='family-reader-fixture' AND wait_event='PgSleep'")" == 1 ]]; then ready=1; break; fi
+ sleep 0.1
+done
+[[ "$ready" == 1 ]] || { echo 'FAIL read snapshot barrier'; exit 1; }
+sql "$admin" -c "UPDATE family.grants SET revoked=true WHERE login='$b'"
+wait "$pid_reader"
+[[ "$(cat "$work/reader")" == 1 ]] || { echo 'FAIL consistent in-flight read'; exit 1; }
+count=$((count+1)); echo 'PASS statement_snapshot_during_revocation'
+check next_statement_related_denied "" "$b" "SELECT family.related_result('$h1','$r1',NULL,50)"
+check next_statement_graph_denied "" "$b" "SELECT family.record_graph('$h1','$r1',NULL,2,32)"
+check next_statement_page_denied 0 "$b" "SELECT count(*) FROM family.record_page('$h1',NULL,NULL,50)"
+# A grant expiring during a bounded statement is evaluated at its start.
+sql "$admin" -c "UPDATE family.grants SET revoked=false,expires_at=clock_timestamp()+interval '2 seconds' WHERE login='$b'"
+check statement_clock_consistent 2 "$b" "WITH gate AS MATERIALIZED (SELECT '$r1'::uuid AS id,pg_sleep(3)) SELECT jsonb_array_length(family.record_graph('$h1',gate.id,NULL,2,32)->'nodes') FROM gate"
+check expired_next_statement 0 "$b" "SELECT count(*) FROM family.records"
 
 printf 'Verified %s PostgreSQL contract checks\n' "$count"

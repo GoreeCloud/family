@@ -28,3 +28,6 @@ The dependency-free ScopedDatabasePort and ValidatedStorage connect all six type
 
 ## Related-result alignment
 The new SQL related_result function provides the optional page shape required by ScopedDatabasePort: NULL maps to unavailable, and an empty JSONB array maps to an authorized empty page. Origin and page are evaluated in a single SQL statement under existing RLS. Ordered visible lookahead remains bounded to limit+1. The Rust bridge already rejects malformed and self-linked results. No live driver decoding or differential integration test; concurrent revocation and expiry consistency remain open. The legacy fixture related_page is retained.
+
+## Read consistency qualification
+The PostgreSQL fixture now uses statement-snapshot authorization and statement-start time for READ COMMITTED reads, with higher isolation modes denied by the row policy. Protected writes still use the fresh-clock private helper and existing household locks. Driver integration must preserve single-statement request execution, bounded deadlines, identity binding and fresh authorization per request; no instant cancellation, multi-page snapshot or actual driver guarantee.
