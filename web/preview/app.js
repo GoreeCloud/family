@@ -15,6 +15,20 @@ if(!r){state.selected=null;detail.append(el("p","muted","Choose a record to see 
 detail.append(el("span","kind",r.kind),el("h3","",r.title),el("p","muted",profileText(r)+" · "+dateText(r.day)+(r.time?" · "+r.time:"")),el("p","",r.detail));
 if(r.kind==="Task"){const b=el("button","action",state.done.has(r.id)?"Mark incomplete":"Mark complete");b.type="button";b.addEventListener("click",()=>{if(state.done.has(r.id))state.done.delete(r.id);else state.done.add(r.id);render();$("detail").querySelector(".action")?.focus();});detail.append(b);}
 const edit=el("button","quiet edit-record","Reschedule");edit.type="button";edit.addEventListener("click",()=>openRecord(r));detail.append(edit);
+if(r.kind==="Appointment"){
+ const plan=el("section","visit-plan");plan.append(el("h3","","Appointment workspace"),el("p","muted","Prepare, observe and follow up using fictional linked records."));
+ const progress=model.visitProgress(r,state.records,state.done);plan.append(el("p","visit-progress",progress.created+" of "+progress.total+" linked steps created"));
+ for(const step of model.visitPlan(r,state.records)){
+  const row=el("div","visit-step");const info=el("div","visit-info");info.append(el("strong","",step.title),el("span","muted",step.existing?dateText(step.existing.day):step.day?dateText(step.day):"Outside demo date range"));if(step.existing&&step.day!==step.existing.day)info.append(el("span","muted","Date differs from current appointment plan; review manually."));row.append(info);
+  if(step.existing)row.append(el("span","visit-status",state.done.has(step.id)?"Complete":"Linked"));
+  else{
+   const b=el("button","quiet","Add");b.type="button";b.disabled=!step.day||state.records.length>=64;b.setAttribute("aria-label","Add "+step.title);
+   b.addEventListener("click",()=>{const next=model.addVisitStep(state.records,r.id,step.key);if(!next)return;state.records=next;$("feedback").textContent="Fictional step linked.";render();$("detail").querySelector(".visit-plan h3")?.focus();});row.append(b);
+  }
+  plan.append(row);
+ }
+ plan.querySelector("h3").tabIndex=-1;detail.append(plan);
+}
 const related=model.related(r,state.child,state.records);
 if(related.length){detail.append(el("h3","related-heading","Related records"));for(const x of related)detail.append(el("p","related",x.kind+" · "+x.title));}
 }

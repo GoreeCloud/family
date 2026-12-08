@@ -21,3 +21,5 @@ Typed transport-neutral synthetic API: get/list/related/update, validated paging
 Fictional responsive dashboard preview: Home, Calendar, Children, Tasks and More, child filtering, search, record inspector, related records, ephemeral completion, light/dark. Eight Node model tests and 14 Chromium browser checks at each of 1280 and 500 CSS pixels passed. No actual PWA, real data, persistence, API transport or authentication.
 
 Weekly calendar and fictional practice record creation/rescheduling candidate: seven-day navigation, day counts, fixed titles and child scope selection, date/time validation and in-memory changes. Fifteen web model tests and 39 Rust regressions passed. Updated browser behavior remains unqualified. No actual PWA, network transport or personal-data entry.
+
+Fictional appointment preparation and follow-up workspace: three opt-in linked record templates, inherited child associations, reciprocal links, duplicate prevention, progress and date-difference review. 23 model tests passed; changed browser candidate not qualified. No real records or clinical recommendations.

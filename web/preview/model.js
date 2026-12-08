@@ -16,6 +16,7 @@ const TITLES=Object.freeze({
 Appointment:["Practice appointment","Fictional consultation"],Event:["Practice family outing","Fictional school event"],
 Reminder:["Practice preparation reminder","Fictional checklist reminder"],Task:["Practice follow-up task","Fictional household checklist"],
 Note:["Practice observation","Fictional activity note"]});
+for(const titles of Object.values(TITLES))Object.freeze(titles);
 const DAY_MIN="2026-01-01",DAY_MAX="2027-12-31";
 function validDay(day){
  if(typeof day!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(day)||day<DAY_MIN||day>DAY_MAX)return false;
@@ -39,6 +40,32 @@ const kinds={home:["Appointment","Event","Reminder","Task","Note"],calendar:["Ap
 return source.filter(r=>(child==="all"||r.children.includes(child))&&kinds[view].includes(r.kind)&&(!day||r.day===day)&&(!week||week.includes(r.day))&&(!q||r.title.toLowerCase().includes(q)||r.kind.toLowerCase().includes(q))).sort((a,b)=>(a.day+a.time+a.id).localeCompare(b.day+b.time+b.id));
 }
 function related(record,child,source=fixtures){return source.filter(r=>record.links.includes(r.id)&&(child==="all"||r.children.includes(child)));}
-const api=Object.freeze({fixtures,select,related,KINDS,TITLES,validDay,shiftDay,weekDays,makeRecord,reviseRecord});
+// Fixed fictional appointment workflow. Every generated record inherits all child associations.
+const VISIT_STEPS=Object.freeze([
+ Object.freeze({key:"prepare",kind:"Reminder",title:"Practice appointment preparation",offset:-1,time:"18:00"}),
+ Object.freeze({key:"observe",kind:"Note",title:"Fictional visit observation",offset:0,time:""}),
+ Object.freeze({key:"followup",kind:"Task",title:"Practice appointment follow-up",offset:1,time:"09:00"})
+]);
+function visitPlan(appointment,source=fixtures){
+ if(!appointment||appointment.kind!=="Appointment"||!validDay(appointment.day)||!source.includes(appointment))return [];
+ return VISIT_STEPS.map(step=>{
+  const id=appointment.id+"-visit-"+step.key;
+  const existing=source.find(r=>r.id===id&&r.links.includes(appointment.id));
+  return Object.freeze({...step,id,day:shiftDay(appointment.day,step.offset),existing:existing??null});
+ });
+}
+function addVisitStep(source,appointmentId,key){
+ const appointment=source.find(r=>r.id===appointmentId);
+ const plan=visitPlan(appointment,source).find(step=>step.key===key);
+ if(!plan||!plan.day||plan.existing||source.length>=64||source.some(r=>r.id===plan.id))return null;
+ const record=Object.freeze({id:plan.id,kind:plan.kind,title:plan.title,children:appointment.children,day:plan.day,time:plan.time,detail:"Fictional appointment workflow. No medical information.",links:Object.freeze([appointment.id])});
+ const updated=Object.freeze({...appointment,links:Object.freeze([...new Set([...appointment.links,record.id])])});
+ return source.map(r=>r.id===appointment.id?updated:r).concat(record);
+}
+function visitProgress(appointment,source=fixtures,done=new Set()){
+ const steps=visitPlan(appointment,source);
+ return {created:steps.filter(x=>x.existing).length,completed:steps.filter(x=>x.existing&&x.kind==="Task"&&done.has(x.id)).length,total:steps.length};
+}
+const api=Object.freeze({fixtures,select,related,KINDS,TITLES,validDay,shiftDay,weekDays,makeRecord,reviseRecord,visitPlan,addVisitStep,visitProgress});
 if(typeof module==="object"&&module.exports)module.exports=api;else root.FamilyPreview=api;
 })(globalThis);
