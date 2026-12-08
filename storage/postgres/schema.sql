@@ -1,6 +1,8 @@
 -- Synthetic PostgreSQL contract. Apply only to a disposable empty database.
 BEGIN;
+SET LOCAL ROLE family_fixture_schema_owner;
 CREATE SCHEMA family;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 REVOKE ALL ON SCHEMA family FROM PUBLIC;
 CREATE TABLE family.households(id uuid PRIMARY KEY);
 CREATE TABLE family.profiles(
@@ -14,12 +16,14 @@ CREATE TABLE family.memberships(
 CREATE TABLE family.grants(
  household_id uuid NOT NULL, login name NOT NULL,
  scope_id uuid NOT NULL,
+ profile_scope uuid GENERATED ALWAYS AS (NULLIF(scope_id,'00000000-0000-0000-0000-000000000000'::uuid)) STORED,
  class text NOT NULL CHECK(class IN ('schedule','task','note')),
  action text NOT NULL CHECK(action IN ('read','write')),
  starts_at timestamptz NOT NULL, expires_at timestamptz NOT NULL,
  revoked boolean NOT NULL DEFAULT false,
  PRIMARY KEY(household_id,login,scope_id,class,action),
  FOREIGN KEY(household_id,login) REFERENCES family.memberships(household_id,login),
+ FOREIGN KEY(household_id,profile_scope) REFERENCES family.profiles(household_id,id),
  CHECK(starts_at < expires_at)
 );
 -- Zero UUID denotes household-only permission, not a wildcard.
@@ -49,10 +53,56 @@ CREATE TABLE family.links(
  FOREIGN KEY(household_id,a) REFERENCES family.records(household_id,id),
  FOREIGN KEY(household_id,b) REFERENCES family.records(household_id,id)
 );
+-- Provisioning operations serialize with protected writes at household granularity.
+-- Fixture owner is trusted; these locks are not a substitute for production administration.
+CREATE FUNCTION family.lock_household_change()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,family AS $$
+BEGIN
+ IF TG_OP='UPDATE' AND NEW.household_id<>OLD.household_id THEN
+  RAISE EXCEPTION 'household reassignment forbidden' USING ERRCODE='23514';
+ END IF;
+ IF TG_OP='DELETE' THEN
+  PERFORM 1 FROM family.households WHERE id=OLD.household_id FOR UPDATE;
+  RETURN OLD;
+ END IF;
+ PERFORM 1 FROM family.households WHERE id=NEW.household_id FOR UPDATE;
+ RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION family.lock_household_change() FROM PUBLIC;
+CREATE TRIGGER grants_lock BEFORE INSERT OR UPDATE OR DELETE ON family.grants
+ FOR EACH ROW EXECUTE FUNCTION family.lock_household_change();
+CREATE TRIGGER membership_lock BEFORE INSERT OR UPDATE OR DELETE ON family.memberships
+ FOR EACH ROW EXECUTE FUNCTION family.lock_household_change();
+CREATE TRIGGER scope_lock BEFORE INSERT OR UPDATE OR DELETE ON family.record_children
+ FOR EACH ROW EXECUTE FUNCTION family.lock_household_change();
+-- Child records and their associations must be committed together.
+CREATE FUNCTION family.check_child_scope()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,family AS $$
+DECLARE h uuid; r uuid;
+BEGIN
+ IF TG_TABLE_NAME='records' THEN
+  h:=NEW.household_id; r:=NEW.id;
+ ELSE
+  h:=OLD.household_id; r:=OLD.record_id;
+ END IF;
+ IF EXISTS (SELECT 1 FROM family.records rec WHERE rec.household_id=h AND rec.id=r AND rec.scope_kind='child')
+ AND NOT EXISTS (SELECT 1 FROM family.record_children c WHERE c.household_id=h AND c.record_id=r)
+ THEN RAISE EXCEPTION 'child scope required' USING ERRCODE='23514'; END IF;
+ RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION family.check_child_scope() FROM PUBLIC;
+CREATE CONSTRAINT TRIGGER record_scope_required AFTER INSERT OR UPDATE ON family.records
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION family.check_child_scope();
+CREATE CONSTRAINT TRIGGER child_scope_preserved AFTER DELETE OR UPDATE ON family.record_children
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION family.check_child_scope();
 -- Fixture login is a real database session_user, not a client-controlled setting.
 -- SECURITY DEFINER reads protected tables; caller cannot supply a different principal.
 CREATE FUNCTION family.can_access(h uuid,r uuid,requested_action text)
-RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER
 SET search_path=pg_catalog,family AS $$
  SELECT EXISTS (
   SELECT 1 FROM family.records rec
@@ -64,7 +114,7 @@ SET search_path=pg_catalog,family AS $$
         SELECT 1 FROM family.grants g WHERE g.household_id=h AND g.login=session_user
           AND g.scope_id='00000000-0000-0000-0000-000000000000'
           AND g.class=rec.class AND g.action=requested_action AND NOT g.revoked
-          AND g.starts_at<=statement_timestamp() AND statement_timestamp()<g.expires_at
+          AND g.starts_at<=clock_timestamp() AND clock_timestamp()<g.expires_at
       ))
       OR
       (rec.scope_kind='child' AND EXISTS (
@@ -74,7 +124,7 @@ SET search_path=pg_catalog,family AS $$
         AND NOT EXISTS (
           SELECT 1 FROM family.grants g WHERE g.household_id=h AND g.login=session_user
           AND g.scope_id=c.profile_id AND g.class=rec.class AND g.action=requested_action
-          AND NOT g.revoked AND g.starts_at<=statement_timestamp() AND statement_timestamp()<g.expires_at
+          AND NOT g.revoked AND g.starts_at<=clock_timestamp() AND clock_timestamp()<g.expires_at
         )
       ))
     )
@@ -92,14 +142,27 @@ CREATE POLICY visible_links ON family.links FOR SELECT USING (
 -- Deliberately no direct INSERT/UPDATE/DELETE permission for fixture logins.
 -- One atomic compare-and-swap. No distinction between hidden, absent or stale.
 CREATE FUNCTION family.update_record(h uuid,r uuid,expected bigint,new_title text,new_due timestamptz)
-RETURNS bigint LANGUAGE sql VOLATILE SECURITY DEFINER
+RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path=pg_catalog,family AS $$
+DECLARE next_revision bigint;
+BEGIN
+ -- Do not accept a transaction snapshot predating a concurrent grant change.
+ IF current_setting('transaction_isolation')<>'read committed' THEN
+  RAISE EXCEPTION 'read committed required' USING ERRCODE='25000';
+ END IF;
+ -- Fail before taking a lock on another household.
+ IF NOT EXISTS (SELECT 1 FROM family.memberships m WHERE m.household_id=h AND m.login=session_user)
+ THEN RETURN NULL; END IF;
+ PERFORM 1 FROM family.households WHERE id=h FOR SHARE;
+ -- Fresh command snapshot after waiting for membership/grant/scope mutations.
  UPDATE family.records rec
  SET title=new_title,due_at=new_due,revision=rec.revision+1
  WHERE rec.household_id=h AND rec.id=r AND rec.revision=expected
    AND rec.revision<9223372036854775807
    AND family.can_access(h,r,'read') AND family.can_access(h,r,'write')
- RETURNING rec.revision;
+ RETURNING rec.revision INTO next_revision;
+ RETURN next_revision;
+END;
 $$;
 REVOKE ALL ON FUNCTION family.update_record(uuid,uuid,bigint,text,timestamptz) FROM PUBLIC;
 GRANT USAGE ON SCHEMA family TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;

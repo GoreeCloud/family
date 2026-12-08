@@ -12,4 +12,6 @@ Experimental, synthetic Rust policy evaluator: explicit household/child scope, p
 
 No clinical diagnosis, medication decisions, default location tracking, public child profiles or external AI processing of sensitive records by default.
 
-A separate PostgreSQL 18.7 synthetic contract passed 26 checks on a disposable local-image container: tenant/profile/class grant filtering, restricted update, concurrent revision conflict, revocation/expiry and logical dump/restore. Not wired into Rust or a production service.
+A separate PostgreSQL 18.7 synthetic contract passed 35 checks on a disposable local-image container: tenant/profile/class grant filtering, restricted update, concurrent revision conflict, revocation/expiry and logical dump/restore. Not wired into Rust or a production service.
+
+Database hardening: dedicated non-login, non-superuser schema/function owner, constrained grant profile references, deferred nonempty child association constraints, serialized household authorization mutations and protected READ COMMITTED updates, including a waiting-writer revocation test. Still synthetic; long-lived read snapshots, application authentication and adapter remain unqualified.

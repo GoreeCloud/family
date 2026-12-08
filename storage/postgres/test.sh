@@ -10,7 +10,7 @@ work="$(mktemp -d)"
 cid=""
 cleanup() {
   if [[ -n "$cid" ]]; then docker rm -f "$cid" >/dev/null; fi
-  rm -f "$work/a" "$work/b"; rmdir "$work"
+  rm -f "$work/a" "$work/b" "$work/revoke" "$work/writer"; rmdir "$work"
 }
 trap cleanup EXIT
 cid="$(docker run -d --rm --name "$name" --pull never --network none --memory 512m --cpus 1 --pids-limit 128 --tmpfs /var/lib/postgresql:rw,nosuid,nodev,size=256m -e POSTGRES_HOST_AUTH_METHOD=trust "$image" -c listen_addresses='' -c log_statement=none)"
@@ -25,8 +25,8 @@ a=family_fixture_owner_a
 b=family_fixture_child_a
 c=family_fixture_owner_b
 sql() { docker exec -i "$cid" psql -X -v ON_ERROR_STOP=1 -Atq -U "$1" -d "$db" "${@:2}"; }
-docker exec "$cid" psql -X -v ON_ERROR_STOP=1 -U postgres -q -c "CREATE ROLE $a LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS; CREATE ROLE $b LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS; CREATE ROLE $c LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;"
-docker exec "$cid" createdb -U postgres "$db"
+docker exec "$cid" psql -X -v ON_ERROR_STOP=1 -U postgres -q -c "CREATE ROLE family_fixture_schema_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS; CREATE ROLE $a LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS; CREATE ROLE $b LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS; CREATE ROLE $c LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;"
+docker exec "$cid" createdb -U postgres -O family_fixture_schema_owner "$db"
 sql "$admin" < schema.sql
 sql "$admin" < seed.sql
 h1=00000000-0000-0000-0000-000000000001
@@ -44,7 +44,14 @@ check restricted_child_visibility 1 "$b" 'SELECT count(*) FROM family.records'
 check owner_b_visibility 1 "$c" 'SELECT count(*) FROM family.records'
 check cross_household_hidden 0 "$a" "SELECT count(*) FROM family.records WHERE household_id='$h2'"
 check shared_record_hidden 0 "$b" "SELECT count(*) FROM family.records WHERE id='$r3'"
-check empty_child_scope_denied 0 "$a" "SELECT count(*) FROM family.records WHERE id='$r5'"
+denied empty_child_scope_rejected "$admin" "INSERT INTO family.records(household_id,id,kind,scope_kind,title) VALUES ('$h1','$r5','note','child','Invalid fixture')" 23514
+denied remove_last_child_rejected "$admin" "DELETE FROM family.record_children WHERE household_id='$h1' AND record_id='$r1'" 23514
+denied wrong_grant_scope "$admin" "INSERT INTO family.grants(household_id,login,scope_id,class,action,starts_at,expires_at) VALUES ('$h1','$a','$p3','schedule','read','2000-01-01','2100-01-01')" 23503
+check nonlogin_definer t "$admin" "SELECT NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls FROM pg_roles WHERE rolname='family_fixture_schema_owner'"
+check function_owner family_fixture_schema_owner "$admin" "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='family.update_record(uuid,uuid,bigint,text,timestamptz)'::regprocedure"
+denied assume_owner_role "$a" 'SET ROLE family_fixture_schema_owner' 42501
+denied create_shadow_object "$a" 'CREATE TABLE public.shadow(id int)' 42501
+denied non_read_committed "$a" "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT family.update_record('$h1','$r1',1,'Blocked',NULL)" 25000
 check child_association_filtered 1 "$b" 'SELECT count(*) FROM family.record_children'
 check related_hidden 0 "$b" 'SELECT count(*) FROM family.links'
 check owner_link_visible 1 "$a" 'SELECT count(*) FROM family.links'
@@ -67,6 +74,27 @@ wait "$pid_a"; wait "$pid_b"
 [[ "$(cat "$work/a" "$work/b" | sort -n | tr '\n' ' ')" == '0 3 ' ]] || { echo 'FAIL concurrent CAS' >&2; exit 1; }
 count=$((count+1)); echo 'PASS concurrent_cas_exactly_one'
 check concurrent_revision 3 "$a" "SELECT revision FROM family.records WHERE id='$r1'"
+# Administrator holds the household lock during a grant revocation. A writer that
+# begins while revocation is uncommitted must wait and recheck after commit.
+sql "$admin" -c "BEGIN; SET LOCAL application_name='family-revoke-fixture'; UPDATE family.grants SET revoked=true WHERE household_id='$h1' AND login='$a' AND scope_id='00000000-0000-0000-0000-000000000011' AND class='schedule' AND action='write'; SELECT pg_sleep(6); COMMIT" >"$work/revoke" &
+pid_revoke=$!
+ready=0
+for i in $(seq 1 30); do
+ if [[ "$(sql "$admin" -c "SELECT count(*) FROM pg_stat_activity WHERE application_name='family-revoke-fixture' AND wait_event='PgSleep'")" == 1 ]]; then ready=1; break; fi
+ sleep 0.1
+done
+[[ "$ready" == 1 ]] || { echo 'FAIL revoke barrier'; exit 1; }
+sql "$a" -c "SET application_name='family-writer-fixture'; SELECT coalesce(family.update_record('$h1','$r1',3,'Must not commit',NULL),0)" >"$work/writer" &
+pid_writer=$!
+blocked=0
+for i in $(seq 1 30); do
+ if [[ "$(sql "$admin" -c "SELECT count(*) FROM pg_stat_activity WHERE application_name='family-writer-fixture' AND wait_event_type='Lock'")" == 1 ]]; then blocked=1; break; fi
+ sleep 0.1
+done
+wait "$pid_revoke"; wait "$pid_writer"
+[[ "$blocked" == 1 && "$(cat "$work/writer")" == 0 ]] || { echo 'FAIL revocation race'; exit 1; }
+count=$((count+1)); echo 'PASS waiting_writer_rechecks_revocation'
+check revoked_write_unchanged 3 "$a" "SELECT revision FROM family.records WHERE id='$r1'"
 # Revoke and expire grants as fixture administrator; current reads must change.
 sql "$admin" -c "UPDATE family.grants SET revoked=true WHERE login='$b'"
 check revoked_visibility 0 "$b" 'SELECT count(*) FROM family.records'
