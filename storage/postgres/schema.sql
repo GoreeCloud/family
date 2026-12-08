@@ -366,4 +366,77 @@ $$;
 REVOKE ALL ON FUNCTION family.related_result(uuid,uuid,uuid,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION family.related_result(uuid,uuid,uuid,integer)
  TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
+-- Collaboration history is metadata-only; runtime roles cannot access the table.
+CREATE TABLE family.record_changes(
+ household_id uuid NOT NULL,record_id uuid NOT NULL,revision bigint NOT NULL CHECK(revision>0),
+ actor name NOT NULL,changed_at timestamptz NOT NULL,
+ kind text NOT NULL CHECK(kind IN ('created','edited')),
+ title_changed boolean NOT NULL,due_changed boolean NOT NULL,
+ PRIMARY KEY(household_id,record_id,revision),
+ FOREIGN KEY(household_id,record_id) REFERENCES family.records(household_id,id)
+);
+ALTER TABLE family.record_changes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON family.record_changes FROM PUBLIC;
+CREATE FUNCTION family.capture_change() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,family AS $$
+BEGIN
+ IF TG_OP='INSERT' THEN
+  INSERT INTO family.record_changes VALUES(NEW.household_id,NEW.id,NEW.revision,session_user,clock_timestamp(),'created',false,false);
+ ELSE
+  IF NEW.revision<>OLD.revision+1 THEN RAISE EXCEPTION 'revision step required' USING ERRCODE='23514'; END IF;
+  INSERT INTO family.record_changes VALUES(NEW.household_id,NEW.id,NEW.revision,session_user,clock_timestamp(),'edited',
+   NEW.title IS DISTINCT FROM OLD.title,NEW.due_at IS DISTINCT FROM OLD.due_at);
+ END IF;
+ DELETE FROM family.record_changes WHERE household_id=NEW.household_id AND record_id=NEW.id AND revision<=NEW.revision-32;
+ RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION family.capture_change() FROM PUBLIC;
+CREATE TRIGGER capture_record_change AFTER INSERT OR UPDATE ON family.records
+ FOR EACH ROW EXECUTE FUNCTION family.capture_change();
+
+-- Both field-presence flags are required; a present NULL date clears it.
+CREATE FUNCTION family.patch_record(h uuid,r uuid,expected bigint,has_title boolean,new_title text,has_due boolean,new_due timestamptz)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+DECLARE old_row family.records%ROWTYPE; effective_title text; effective_due timestamptz;
+BEGIN
+ IF current_setting('transaction_isolation')<>'read committed' THEN RAISE EXCEPTION 'read committed required' USING ERRCODE='25000'; END IF;
+ IF expected IS NULL OR expected<1 OR has_title IS NULL OR has_due IS NULL OR NOT (has_title OR has_due)
+ OR (NOT has_title AND new_title IS NOT NULL) OR (NOT has_due AND new_due IS NOT NULL)
+ OR (has_title AND (new_title IS NULL OR octet_length(new_title) NOT BETWEEN 1 AND 240 OR btrim(new_title)='' OR new_title ~ '[[:cntrl:]]'))
+ OR (has_due AND new_due IS NOT NULL AND (NOT isfinite(new_due) OR new_due<'1970-01-01 UTC'::timestamptz OR new_due>'9999-12-31 23:59:59 UTC'::timestamptz OR new_due<>date_trunc('second',new_due)))
+ THEN RETURN NULL; END IF;
+ IF NOT EXISTS(SELECT 1 FROM family.memberships m WHERE m.household_id=h AND m.login=session_user) THEN RETURN NULL; END IF;
+ PERFORM 1 FROM family.households WHERE id=h FOR SHARE;
+ IF NOT family.can_access(h,r,'read') OR NOT family.can_access(h,r,'write') THEN RETURN NULL; END IF;
+ SELECT * INTO old_row FROM family.records WHERE household_id=h AND id=r FOR UPDATE;
+ IF NOT FOUND OR NOT family.can_access(h,r,'read') OR NOT family.can_access(h,r,'write') THEN RETURN NULL; END IF;
+ IF old_row.revision<>expected THEN RETURN jsonb_build_object('status','conflict','revision',old_row.revision); END IF;
+ effective_title:=CASE WHEN has_title THEN new_title ELSE old_row.title END;
+ effective_due:=CASE WHEN has_due THEN new_due ELSE old_row.due_at END;
+ IF effective_title=old_row.title AND effective_due IS NOT DISTINCT FROM old_row.due_at THEN
+  RETURN jsonb_build_object('status','unchanged','revision',old_row.revision);
+ END IF;
+ IF old_row.revision=9223372036854775807 THEN RETURN NULL; END IF;
+ UPDATE family.records SET title=effective_title,due_at=effective_due,revision=expected+1 WHERE household_id=h AND id=r;
+ RETURN jsonb_build_object('status','updated','revision',expected+1);
+END;
+$$;
+CREATE FUNCTION family.change_history(h uuid,r uuid)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+DECLARE history jsonb; first_revision bigint;
+BEGIN
+ IF current_setting('transaction_isolation')<>'read committed' THEN RETURN NULL; END IF;
+ IF NOT EXISTS(SELECT 1 FROM family.memberships m WHERE m.household_id=h AND m.login=session_user) THEN RETURN NULL; END IF;
+ PERFORM 1 FROM family.households WHERE id=h FOR SHARE;
+ IF NOT family.can_access(h,r,'read') OR NOT family.can_access(h,r,'write') THEN RETURN NULL; END IF;
+ SELECT coalesce(jsonb_agg(jsonb_build_object('revision',c.revision,'actor',c.actor,'at',c.changed_at,'kind',c.kind,
+ 'title_changed',c.title_changed,'due_changed',c.due_changed) ORDER BY c.revision),'[]'::jsonb),min(c.revision)
+ INTO history,first_revision FROM family.record_changes c WHERE c.household_id=h AND c.record_id=r;
+ RETURN jsonb_build_object('changes',history,'older_changes_omitted',coalesce(first_revision>1,false));
+END;
+$$;
+REVOKE ALL ON FUNCTION family.patch_record(uuid,uuid,bigint,boolean,text,boolean,timestamptz),family.change_history(uuid,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION family.patch_record(uuid,uuid,bigint,boolean,text,boolean,timestamptz),family.change_history(uuid,uuid)
+ TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
 COMMIT;

@@ -53,3 +53,5 @@ Bounded request lifecycle: process-local admission, per-account and total limits
 Driver qualification milestone: isolated postgres 0.19.15 compiled on installed Rust 1.99.1 and constructed synthetic configuration. Active core stays dependency-free; no live adapter or database connectivity. Evidence and inactive candidate lock recorded.
 
 Private multi-user collaboration: synthetic revision-bound field editing, scoped metadata history (32 entries), simultaneous-editor conflict regression, explicit no-op and conflict outcomes. 118 Rust tests (9 added). Invitations, task assignment, comments, proposals, notifications, offline synchronization, actual PostgreSQL persistence and collaboration UI remain planned; see COLLABORATION.md.
+
+Persistent collaboration fixture: 161 PostgreSQL checks (32 additional) verify atomic field patches, distinct-editor conflicts, transactional history, restore, bounded retention and current editor authorization. No production accounts or connected client.

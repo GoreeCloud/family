@@ -22,10 +22,13 @@ The in-memory Repository now attributes creation and updates to the trusted fixt
 
 ## Delivery sequence
 COLLAB-01: synthetic edit/conflict/history tests (implemented in draft).
-COLLAB-02: persistent revision metadata, atomic field patches and concurrent editor transaction tests in PostgreSQL.
+COLLAB-02: persistent revision metadata, atomic field patches and concurrent editor transaction tests in PostgreSQL (isolated fixture implemented; production connectivity pending).
 COLLAB-03: authenticated account invitations, membership and scoped grant lifecycle with consent and revocation.
 COLLAB-04: shared workspace, record activity, task assignment and explicit conflict resolution in PWA and Android.
 COLLAB-05: scoped comments, mentions, proposals/approvals, handoffs and optional presence with content-free Notify integration.
 COLLAB-06: Open Sync offline queue, idempotency/uncertain write reconciliation, revision conflict recovery, access revocation and security/accessibility acceptance.
 
 No real users or family information are involved in development tests. Family's persistent database adapter, production Identity/GoreeShield/Open Sync integrations, runtime UI and actual account management remain open. Prior driver qualification stays intact.
+
+## PostgreSQL collaboration checkpoint
+The isolated database now has transactional revision metadata (32 per record), actual fixture login attribution, field-presence patch flags, revision conflicts, no-op receipts and an editor-only history function. Existing create/update operations share the trigger. The fixture confirms two distinct logins racing one revision yield exactly one successful edit and one conflict, record and history rollback together, backup restoration retains history, shared-child/tenant checks remain enforced and revoked editors lose history access. 161 total database checks passed (32 new). The fixture does not provide actual user accounts, durable production auditing, a migration of existing family records, driver connectivity or synchronized client collaboration. The server-side actor mapping, retention consent and transport response mapping require qualification.

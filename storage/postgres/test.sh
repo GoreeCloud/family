@@ -237,4 +237,53 @@ sql "$admin" -c "UPDATE family.grants SET revoked=false,expires_at=clock_timesta
 check statement_clock_consistent 2 "$b" "WITH gate AS MATERIALIZED (SELECT '$r1'::uuid AS id,pg_sleep(3)) SELECT jsonb_array_length(family.record_graph('$h1',gate.id,NULL,2,32)->'nodes') FROM gate"
 check expired_next_statement 0 "$b" "SELECT count(*) FROM family.records"
 
+# Collaboration runs after prior isolation, restore and revocation regressions.
+sql "$admin" -c "UPDATE family.grants SET revoked=false,expires_at='2100-01-01 UTC' WHERE login='$b'; UPDATE family.grants SET revoked=false WHERE login='$a' AND household_id='$h1'"
+check history_restored 3 "$a" "SELECT jsonb_array_length(family.change_history('$h1','$r1')->'changes')"
+check history_read_only_denied "" "$b" "SELECT family.change_history('$h1','$r1')"
+check patch_read_only_denied "" "$b" "SELECT family.patch_record('$h1','$r1',99,true,'Denied',false,NULL)"
+check history_cross_tenant "" "$a" "SELECT family.change_history('$h2','$r1')"
+check history_hidden_origin "" "$b" "SELECT family.change_history('$h1','$r2')"
+denied history_direct_read "$a" "SELECT * FROM family.record_changes" 42501
+denied history_direct_write "$a" "DELETE FROM family.record_changes" 42501
+denied patch_isolation "$a" "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT family.patch_record('$h1','$r1',3,true,'Denied',false,NULL)" 25000
+check patch_missing "" "$a" "SELECT family.patch_record('$h1','00000000-0000-0000-0000-000000009999',1,true,'Missing',false,NULL)"
+check patch_empty "" "$a" "SELECT family.patch_record('$h1','$r1',3,false,NULL,false,NULL)"
+check patch_invalid_title "" "$a" "SELECT family.patch_record('$h1','$r1',3,true,'',false,NULL)"
+check patch_invalid_date "" "$a" "SELECT family.patch_record('$h1','$r1',3,false,NULL,true,'infinity')"
+check patch_unset_payload "" "$a" "SELECT family.patch_record('$h1','$r1',3,false,'Ignored',true,NULL)"
+check patch_title updated "$a" "SELECT family.patch_record('$h1','$r1',3,true,'Collaboration fixture',false,NULL)->>'status'"
+check patch_stale 'conflict|4' "$a" "SELECT concat_ws('|',x->>'status',x->>'revision') FROM (SELECT family.patch_record('$h1','$r1',3,true,'Stale',false,NULL) x) q"
+check patch_noop 'unchanged|4' "$a" "SELECT concat_ws('|',x->>'status',x->>'revision') FROM (SELECT family.patch_record('$h1','$r1',4,true,'Collaboration fixture',false,NULL) x) q"
+check history_noop_stale_no_change 4 "$a" "SELECT jsonb_array_length(family.change_history('$h1','$r1')->'changes')"
+sql "$admin" -c "INSERT INTO family.grants(household_id,login,scope_id,class,action,starts_at,expires_at) VALUES ('$h1','$b','$p1','schedule','write','2000-01-01','2100-01-01')"
+check patch_second_editor 'updated|5' "$b" "SELECT concat_ws('|',x->>'status',x->>'revision') FROM (SELECT family.patch_record('$h1','$r1',4,false,NULL,true,'2026-12-08 12:00 UTC') x) q"
+check patch_retained_title 'Collaboration fixture|5' "$a" "SELECT title,revision FROM family.records WHERE id='$r1'"
+check history_actor_fields "$b|false|true" "$a" "SELECT concat_ws('|',x->>'actor',x->>'title_changed',x->>'due_changed') FROM jsonb_array_elements(family.change_history('$h1','$r1')->'changes') x WHERE x->>'revision'='5'"
+check patch_clear_date updated "$b" "SELECT family.patch_record('$h1','$r1',5,false,NULL,true,NULL)->>'status'"
+check patch_date_cleared t "$a" "SELECT due_at IS NULL FROM family.records WHERE id='$r1'"
+check patch_shared_scope_denied "" "$b" "SELECT family.patch_record('$h1','$r3',1,true,'Denied',false,NULL)"
+# Distinct actual fixture database logins compete for revision 6.
+sql "$a" -c "SELECT family.patch_record('$h1','$r1',6,true,'Editor A fixture',false,NULL)->>'status'" >"$work/a" &
+pid_a=$!
+sql "$b" -c "SELECT family.patch_record('$h1','$r1',6,true,'Editor B fixture',false,NULL)->>'status'" >"$work/b" &
+pid_b=$!
+wait "$pid_a"; wait "$pid_b"
+[[ "$(cat "$work/a" "$work/b" | sort | tr '\n' ' ')" == 'conflict updated ' ]] || { echo 'FAIL concurrent collaborators'; exit 1; }
+count=$((count+1)); echo 'PASS distinct_editor_race'
+check patch_race_revision 7 "$a" "SELECT revision FROM family.records WHERE id='$r1'"
+check patch_race_history 7 "$b" "SELECT jsonb_array_length(family.change_history('$h1','$r1')->'changes')"
+# Explicit rollback must also roll back attribution.
+sql "$b" -c "BEGIN; SELECT family.patch_record('$h1','$r1',7,true,'Rollback fixture',false,NULL); ROLLBACK"
+check patch_rollback_revision 7 "$a" "SELECT revision FROM family.records WHERE id='$r1'"
+check history_rollback 7 "$a" "SELECT jsonb_array_length(family.change_history('$h1','$r1')->'changes')"
+for rev in $(seq 7 40); do
+ [[ "$(sql "$a" -c "SELECT family.patch_record('$h1','$r1',$rev,true,'Revision fixture $rev',false,NULL)->>'status'")" == updated ]] || exit 1
+done
+check history_bounded '32|true|10|41' "$a" "SELECT concat_ws('|',jsonb_array_length(x->'changes'),x->>'older_changes_omitted',x#>>'{changes,0,revision}',x#>>'{changes,31,revision}') FROM (SELECT family.change_history('$h1','$r1') x) q"
+sql "$admin" -c "UPDATE family.grants SET revoked=true WHERE login='$b' AND action='write'"
+check history_revoked_editor "" "$b" "SELECT family.change_history('$h1','$r1')"
+check patch_revoked_editor "" "$b" "SELECT family.patch_record('$h1','$r1',41,true,'Denied',false,NULL)"
+check revoked_editor_can_still_read 41 "$b" "SELECT revision FROM family.records WHERE id='$r1'"
+
 printf 'Verified %s PostgreSQL contract checks\n' "$count"
