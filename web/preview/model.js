@@ -66,6 +66,27 @@ function visitProgress(appointment,source=fixtures,done=new Set()){
  const steps=visitPlan(appointment,source);
  return {created:steps.filter(x=>x.existing).length,completed:steps.filter(x=>x.existing&&x.kind==="Task"&&done.has(x.id)).length,total:steps.length};
 }
-const api=Object.freeze({fixtures,select,related,KINDS,TITLES,validDay,shiftDay,weekDays,makeRecord,reviseRecord,visitPlan,addVisitStep,visitProgress});
+// Projection only: caller supplies the fictional source. Never an authorization boundary.
+function timeline({child="all",query="",kind="all",order="newest"}={},source=fixtures){
+ if(!(kind==="all"||KINDS.includes(kind))||!["newest","oldest"].includes(order))return [];
+ const rows=select({child,view:"children",query},source).filter(r=>kind==="all"||r.kind===kind);
+ return order==="newest"?rows.sort((a,b)=>b.day.localeCompare(a.day)||(a.time||"").localeCompare(b.time||"")||a.id.localeCompare(b.id)):rows;
+}
+function briefing({child="all",query="",day="2026-12-08"}={},source=fixtures,done=new Set()){
+ const empty=()=>({scheduled:[],due:[],overdue:[],notes:[],upcoming:[]});
+ if(!validDay(day))return empty();
+ const rows=select({child,view:"home",query},source);
+ const future=new Set(Array.from({length:7},(_,i)=>shiftDay(day,i+1)).filter(Boolean));
+ const isSchedule=r=>["Appointment","Event","Reminder"].includes(r.kind);
+ const openTask=r=>r.kind==="Task"&&!done.has(r.id);
+ return {
+  scheduled:rows.filter(r=>r.day===day&&isSchedule(r)),
+  due:rows.filter(r=>r.day===day&&openTask(r)),
+  overdue:rows.filter(r=>r.day<day&&openTask(r)),
+  notes:rows.filter(r=>r.day===day&&r.kind==="Note"),
+  upcoming:rows.filter(r=>future.has(r.day)&&(isSchedule(r)||openTask(r)))
+ };
+}
+const api=Object.freeze({fixtures,select,related,KINDS,TITLES,validDay,shiftDay,weekDays,makeRecord,reviseRecord,visitPlan,addVisitStep,visitProgress,timeline,briefing});
 if(typeof module==="object"&&module.exports)module.exports=api;else root.FamilyPreview=api;
 })(globalThis);

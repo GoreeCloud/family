@@ -23,3 +23,5 @@ Fictional responsive dashboard preview: Home, Calendar, Children, Tasks and More
 Weekly calendar and fictional practice record creation/rescheduling candidate: seven-day navigation, day counts, fixed titles and child scope selection, date/time validation and in-memory changes. Fifteen web model tests and 39 Rust regressions passed. Updated browser behavior remains unqualified. No actual PWA, network transport or personal-data entry.
 
 Fictional appointment preparation and follow-up workspace: three opt-in linked record templates, inherited child associations, reciprocal links, duplicate prevention, progress and date-difference review. 23 model tests passed; changed browser candidate not qualified. No real records or clinical recommendations.
+
+Life Timeline and daily Family Briefing fictional preview: type/child/search/date-order filters, deterministic reference date, grouped scheduled/due/overdue/note/upcoming projections, completion-aware tasks and linked appointment records. 33 model tests passed; browser interaction of changed candidate remains unqualified.

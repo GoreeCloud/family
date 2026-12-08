@@ -30,6 +30,14 @@
 <section id="calendar-strip" class="calendar-strip" aria-label="Weekly calendar" hidden>
 <div class="week-head"><button id="prev-week" class="quiet" aria-label="Previous week">‹</button><strong id="week-label"></strong><button id="next-week" class="quiet" aria-label="Next week">›</button></div>
 <div id="week-days" class="week-days" role="group" aria-label="Choose a day"></div><button id="all-week" class="quiet" aria-pressed="true">Entire week</button></section>
+<section id="briefing" class="briefing" aria-labelledby="briefing-title" hidden>
+<div class="briefing-head"><div><p class="eyebrow">DAILY FAMILY BRIEFING</p><h2 id="briefing-title">Your day</h2><p id="briefing-date" class="muted"></p></div>
+<div class="briefing-nav"><button id="briefing-prev" class="quiet" aria-label="Previous briefing day">‹</button><button id="briefing-next" class="quiet" aria-label="Next briefing day">›</button></div></div>
+<div id="briefing-groups"></div></section>
+<section id="timeline-controls" class="timeline-controls" aria-label="Life Timeline filters" hidden>
+<label>Record type<select id="timeline-kind"><option value="all">All types</option></select></label>
+<label>Order<select id="timeline-order"><option value="newest">Newest dates first</option><option value="oldest">Oldest dates first</option></select></label>
+</section>
 <div class="workspace">
 <section class="content" aria-labelledby="section-title"><div class="section-head"><div><p class="eyebrow" id="section-kicker">YOUR WEEK AT A GLANCE</p><h2 id="section-title">Upcoming</h2></div><span id="count" class="muted" role="status" aria-live="polite"></span></div>
 <div id="records"></div><div id="extras" hidden></div></section>

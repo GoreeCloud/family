@@ -2,8 +2,8 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const model=globalThis.FamilyPreview;
-const state={child:"all",view:"home",query:"",selected:null,done:new Set(),dark:false,weekStart:"2026-12-08",day:null,records:[...model.fixtures],sequence:1,editing:null};
-const headings={home:["Family overview","YOUR WEEK AT A GLANCE","Upcoming"],calendar:["Calendar","SCHEDULE","Appointments & events"],children:["Children","CHILD-SCOPED WORKSPACE","Child records"],tasks:["Tasks","ACTION LIST","Things to do"],more:["More","PRIVATE WORKSPACE","Notes"]};
+const state={child:"all",view:"home",query:"",selected:null,done:new Set(),dark:false,weekStart:"2026-12-08",day:null,records:[...model.fixtures],sequence:1,editing:null,briefDay:"2026-12-08",timelineKind:"all",timelineOrder:"newest"};
+const headings={home:["Family overview","YOUR WEEK AT A GLANCE","Upcoming"],calendar:["Calendar","SCHEDULE","Appointments & events"],children:["Children","CHILD-SCOPED WORKSPACE","Life Timeline"],tasks:["Tasks","ACTION LIST","Things to do"],more:["More","PRIVATE WORKSPACE","Notes"]};
 const icons={Appointment:"✚",Event:"▦",Reminder:"◷",Task:"✓",Note:"≡"};
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
 function dateText(day){return new Intl.DateTimeFormat("en-US",{weekday:"short",month:"short",day:"numeric",timeZone:"UTC"}).format(new Date(day+"T12:00:00Z"));}
@@ -46,9 +46,27 @@ for(const day of days){
  b.addEventListener("click",()=>{state.day=state.day===day?null:day;state.selected=null;render();grid.querySelector('[data-day="'+day+'"]')?.focus();});grid.append(b);
 }
 }
+function renderBriefing(){
+ const panel=$("briefing");panel.hidden=state.view!=="home";if(panel.hidden)return;
+ $("briefing-date").textContent=dateText(state.briefDay)+" · Fictional reference date";
+ $("briefing-prev").disabled=!model.shiftDay(state.briefDay,-1);$("briefing-next").disabled=!model.shiftDay(state.briefDay,1);
+ const data=model.briefing({child:state.child,query:state.query,day:state.briefDay},state.records,state.done);
+ const groups=$("briefing-groups");groups.replaceChildren();
+ for(const [key,label] of [["scheduled","Scheduled today"],["due","Tasks due today"],["overdue","Overdue tasks"],["notes","Notes today"],["upcoming","Next seven days"]]){
+  const group=el("section","briefing-group");const title=el("h3","",label+" ("+data[key].length+")");group.append(title);
+  if(!data[key].length)group.append(el("p","muted","Nothing in this view."));
+  for(const record of data[key].slice(0,3)){
+   const button=el("button","briefing-record");button.type="button";button.append(el("strong","",record.title),el("span","muted",dateText(record.day)+(record.time?" · "+record.time:"")+" · "+profileText(record)));
+   button.addEventListener("click",()=>{state.selected=record.id;render();const target=[...$("records").querySelectorAll("[data-record]")].find(b=>b.dataset.record===record.id);target?.focus();});group.append(button);
+  }
+  if(data[key].length>3)group.append(el("p","muted","See all matching records in the agenda below."));
+  groups.append(group);
+ }
+}
 function render(){
-renderCalendar();
-const records=model.select({...state,day:state.view==="calendar"?state.day:null,week:state.view==="calendar"?model.weekDays(state.weekStart):null},state.records);const [heading,kicker,title]=headings[state.view];
+renderCalendar();renderBriefing();
+$("timeline-controls").hidden=state.view!=="children";
+const records=state.view==="children"?model.timeline({child:state.child,query:state.query,kind:state.timelineKind,order:state.timelineOrder},state.records):model.select({...state,day:state.view==="calendar"?state.day:null,week:state.view==="calendar"?model.weekDays(state.weekStart):null},state.records);const [heading,kicker,title]=headings[state.view];
 $("heading").textContent=heading;$("section-kicker").textContent=kicker;$("section-title").textContent=title;
 $("count").textContent=records.length+" visible "+(records.length===1?"record":"records");
 for(const b of $("nav").querySelectorAll("button")){if(b.dataset.view===state.view)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");}
@@ -64,7 +82,7 @@ b.addEventListener("click",()=>{state.selected=r.id;render();list.querySelector(
 }
 if(!records.length)list.append(el("p","empty","No fictional records match these filters."));
 const extra=$("extras");extra.replaceChildren();extra.hidden=state.view!=="more";
-if(!extra.hidden)extra.append(el("h3","","Planned private modules"),el("p","muted","Health history, injury records, identity vault, documents and life timeline are not available in this preview."));
+if(!extra.hidden)extra.append(el("h3","","Planned private modules"),el("p","muted","Health history, injury records, identity vault and documents are not available in this preview. The Life Timeline is in Children."));
 renderDetail(records);
 }
 $("nav").addEventListener("click",e=>{const b=e.target.closest("button[data-view]");if(b){state.view=b.dataset.view;state.selected=null;state.day=null;render();}});
@@ -98,10 +116,17 @@ if(!record){$("form-error").textContent="Choose a valid fictional record and dat
 $("record-dialog").close();state.query="";$("search").value="";state.selected=record.id;
 if(!record.children.includes(state.child)&&state.child!=="all")state.child="all";
 if(state.view==="calendar"){if(!["Appointment","Event","Reminder"].includes(record.kind))state.view="home";else if(!model.weekDays(state.weekStart).includes(day))state.weekStart=day;state.day=null;}
+if(state.view==="children"&&state.timelineKind!=="all"&&state.timelineKind!==record.kind){state.timelineKind="all";$("timeline-kind").value="all";}
 if((state.view==="tasks"&&record.kind!=="Task")||(state.view==="more"&&record.kind!=="Note"))state.view="home";
 $("feedback").textContent=state.editing?"Fictional record rescheduled.":"Practice record added.";render();
 });
 function moveWeek(offset){const next=model.shiftDay(state.weekStart,offset);if(next){state.weekStart=next;state.day=null;state.selected=null;render();}}
+for(const kind of model.KINDS){const option=el("option","",kind);option.value=kind;$("timeline-kind").append(option);}
+$("timeline-kind").addEventListener("change",e=>{state.timelineKind=e.target.value;state.selected=null;render();});
+$("timeline-order").addEventListener("change",e=>{state.timelineOrder=e.target.value;state.selected=null;render();});
+function moveBriefing(offset){const day=model.shiftDay(state.briefDay,offset);if(day){state.briefDay=day;render();}}
+$("briefing-prev").addEventListener("click",()=>moveBriefing(-1));
+$("briefing-next").addEventListener("click",()=>moveBriefing(1));
 $("prev-week").addEventListener("click",()=>moveWeek(-7));$("next-week").addEventListener("click",()=>moveWeek(7));
 $("all-week").addEventListener("click",()=>{state.day=null;state.selected=null;render();});
 render();
