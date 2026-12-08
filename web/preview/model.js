@@ -119,6 +119,24 @@ function emergencyPreview({child,fields,confirmed=false}={}){
  if(!["a","b"].includes(child)||confirmed!==true||!Array.isArray(fields)||!fields.length||fields.length>4||new Set(fields).size!==fields.length||fields.some(key=>!CARD_FIELDS.some(f=>f.key===key)))return null;
  return {child,lines:CARD_FIELDS.filter(f=>fields.includes(f.key))};
 }
-const api=Object.freeze({fixtures,select,related,KINDS,TITLES,validDay,shiftDay,weekDays,makeRecord,reviseRecord,visitPlan,addVisitStep,visitProgress,timeline,briefing,graph,CARD_FIELDS,emergencyPreview});
+// Fixed fictional candidates, never actual uploads or extracted medical information.
+const DOCUMENTS=Object.freeze([
+ Object.freeze({id:"doc-a",child:"a",source:"Fictional appointment letter",kind:"Appointment",title:"Fictional imported appointment",day:"2026-12-16",time:"10:00"}),
+ Object.freeze({id:"doc-b",child:"b",source:"Fictional school notice",kind:"Note",title:"Fictional imported school note",day:"2026-12-17",time:""})
+]);
+function documentInbox(child="all",reviews={}){
+ if(!["all","a","b"].includes(child))return [];
+ return DOCUMENTS.filter(d=>child==="all"||child===d.child).map(d=>({...d,state:reviews[d.id]?.state??"Pending",revision:reviews[d.id]?.revision??1}));
+}
+function reviewDocument({id,child,expected,decision,confirmed=false},source,reviews){
+ if(confirmed!==true||!["accept","reject"].includes(decision)||!Number.isInteger(expected))return null;
+ const candidate=documentInbox(child,reviews).find(d=>d.id===id);
+ if(!candidate||candidate.state!=="Pending"||candidate.revision!==expected)return null;
+ const recordId="import-"+id;
+ if(decision==="accept"&&(source.length>=64||source.some(r=>r.id===recordId)))return null;
+ const record=Object.freeze({id:recordId,kind:candidate.kind,title:candidate.title,children:Object.freeze([candidate.child]),day:candidate.day,time:candidate.time,detail:"Source: "+candidate.source+" (human-reviewed fictional candidate).",links:Object.freeze([])});
+ return {records:decision==="accept"?source.concat(record):source,reviews:{...reviews,[id]:Object.freeze({state:decision==="accept"?"Accepted":"Rejected",revision:expected+1,record:decision==="accept"?recordId:null})}};
+}
+const api=Object.freeze({fixtures,select,related,KINDS,TITLES,validDay,shiftDay,weekDays,makeRecord,reviseRecord,visitPlan,addVisitStep,visitProgress,timeline,briefing,graph,CARD_FIELDS,emergencyPreview,DOCUMENTS,documentInbox,reviewDocument});
 if(typeof module==="object"&&module.exports)module.exports=api;else root.FamilyPreview=api;
 })(globalThis);

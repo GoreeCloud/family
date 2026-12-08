@@ -2,7 +2,7 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const model=globalThis.FamilyPreview;
-const state={child:"all",view:"home",query:"",selected:null,done:new Set(),dark:false,weekStart:"2026-12-08",day:null,records:[...model.fixtures],sequence:1,editing:null,briefDay:"2026-12-08",timelineKind:"all",timelineOrder:"newest",graphDepth:2};
+const state={child:"all",view:"home",query:"",selected:null,done:new Set(),dark:false,weekStart:"2026-12-08",day:null,records:[...model.fixtures],sequence:1,editing:null,briefDay:"2026-12-08",timelineKind:"all",timelineOrder:"newest",graphDepth:2,inboxReviews:{}};
 const headings={home:["Family overview","YOUR WEEK AT A GLANCE","Upcoming"],calendar:["Calendar","SCHEDULE","Appointments & events"],children:["Children","CHILD-SCOPED WORKSPACE","Life Timeline"],tasks:["Tasks","ACTION LIST","Things to do"],more:["More","PRIVATE WORKSPACE","Notes"]};
 const icons={Appointment:"✚",Event:"▦",Reminder:"◷",Task:"✓",Note:"≡"};
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
@@ -107,8 +107,29 @@ $("card-reveal").addEventListener("click",()=>{
 });
 document.addEventListener("visibilitychange",()=>{if(document.hidden)clearCard(true);});
 window.addEventListener("pagehide",()=>clearCard(true));
+function renderInbox(){
+ const panel=$("document-inbox");panel.hidden=state.view!=="more";const list=$("inbox-items");list.replaceChildren();if(panel.hidden)return;
+ const rows=model.documentInbox(state.child,state.inboxReviews);
+ for(const candidate of rows){
+  const item=el("section","inbox-item");item.append(el("h3","",candidate.source),el("p","muted",(candidate.child==="a"?"Child A":"Child B")+" · "+candidate.state+" · Revision "+candidate.revision),el("p","",candidate.kind+" — "+candidate.title),el("p","muted","Suggested date: "+dateText(candidate.day)+(candidate.time?" · "+candidate.time:"")));
+  if(candidate.state==="Pending"){
+   const label=el("label","card-option"),confirm=el("input");confirm.type="checkbox";label.append(confirm,el("span","","I reviewed this fictional suggestion"));item.append(label);
+   const actions=el("div","card-actions");
+   for(const decision of ["accept","reject"]){
+    const b=el("button",decision==="accept"?"action":"quiet",decision==="accept"?"Accept and create":"Reject");b.type="button";b.disabled=true;
+    confirm.addEventListener("change",()=>{b.disabled=!confirm.checked;});
+    b.addEventListener("click",()=>{const next=model.reviewDocument({id:candidate.id,child:state.child,expected:candidate.revision,decision,confirmed:confirm.checked},state.records,state.inboxReviews);if(!next){$("feedback").textContent="Review unavailable.";return;}state.records=next.records;state.inboxReviews=next.reviews;$("feedback").textContent=decision==="accept"?"Fictional record created.":"Fictional suggestion rejected.";render();$("inbox-heading").focus();});
+    actions.append(b);
+   }
+   item.append(actions);
+  }
+  list.append(item);
+ }
+ if(!rows.length)list.append(el("p","muted","No fictional candidates in this view."));
+ $("inbox-heading").tabIndex=-1;
+}
 function render(){
-renderCalendar();renderBriefing();renderEmergency();
+renderCalendar();renderBriefing();renderEmergency();renderInbox();
 $("timeline-controls").hidden=state.view!=="children";
 const records=state.view==="children"?model.timeline({child:state.child,query:state.query,kind:state.timelineKind,order:state.timelineOrder},state.records):model.select({...state,day:state.view==="calendar"?state.day:null,week:state.view==="calendar"?model.weekDays(state.weekStart):null},state.records);const [heading,kicker,title]=headings[state.view];
 $("heading").textContent=heading;$("section-kicker").textContent=kicker;$("section-title").textContent=title;
@@ -126,7 +147,7 @@ b.addEventListener("click",()=>{state.selected=r.id;render();list.querySelector(
 }
 if(!records.length)list.append(el("p","empty","No fictional records match these filters."));
 const extra=$("extras");extra.replaceChildren();extra.hidden=state.view!=="more";
-if(!extra.hidden)extra.append(el("h3","","Planned private modules"),el("p","muted","Health history, injury records, identity vault and documents are not available in this preview. The Life Timeline is in Children."));
+if(!extra.hidden)extra.append(el("h3","","Planned private modules"),el("p","muted","Health history, injury records, identity vault and real document storage are not available. The fictional document review inbox is above. The Life Timeline is in Children."));
 renderDetail(records);
 }
 $("nav").addEventListener("click",e=>{const b=e.target.closest("button[data-view]");if(b){state.view=b.dataset.view;state.selected=null;state.day=null;render();}});

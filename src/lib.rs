@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod emergency;
+pub mod inbox;
 pub mod repository;
 
 use std::collections::BTreeSet;
