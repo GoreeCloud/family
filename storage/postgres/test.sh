@@ -68,6 +68,20 @@ check related_page_hidden 0 "$b" "SELECT count(*) FROM family.related_page('$h1'
 check related_page_denied_origin 0 "$b" "SELECT count(*) FROM family.related_page('$h1','$r2',NULL,50)"
 check prepared_parameters 1 "$b" "PREPARE fixture_page(uuid,uuid,uuid,integer) AS SELECT count(*) FROM family.record_page(\$1,\$2,\$3,\$4); EXECUTE fixture_page('$h1',NULL,NULL,50)"
 
+# Unified origin-status and page projection.
+check related_result_owner 1 "$a" "SELECT jsonb_array_length(family.related_result('$h1','$r1',NULL,50))"
+check related_result_visible_empty '[]' "$b" "SELECT family.related_result('$h1','$r1',NULL,50)"
+check related_result_hidden_origin "" "$b" "SELECT family.related_result('$h1','$r2',NULL,50)"
+check related_result_missing_origin "" "$b" "SELECT family.related_result('$h1','$r5',NULL,50)"
+check related_result_cross_tenant "" "$a" "SELECT family.related_result('$h2','$r1',NULL,50)"
+check related_result_other_tenant_same_id '[]' "$c" "SELECT family.related_result('$h2','$r1',NULL,50)"
+check related_result_cursor_exhausted '[]' "$a" "SELECT family.related_result('$h1','$r1','$r2',50)"
+check related_result_invalid_limit "" "$a" "SELECT family.related_result('$h1','$r1',NULL,2147483647)"
+check related_result_null_limit "" "$a" "SELECT family.related_result('$h1','$r1',NULL,NULL)"
+check related_result_null_origin "" "$a" "SELECT family.related_result('$h1',NULL,NULL,50)"
+check related_result_prepared "$r2" "$a" "PREPARE fixture_related(uuid,uuid,uuid,integer) AS SELECT family.related_result(\$1,\$2,\$3,\$4)#>>'{0,id}'; EXECUTE fixture_related('$h1','$r1',NULL,50)"
+check related_result_invoker t "$admin" "SELECT NOT prosecdef FROM pg_proc WHERE oid='family.related_result(uuid,uuid,uuid,integer)'::regprocedure"
+
 denied direct_update_forbidden "$a" "UPDATE family.records SET title='Blocked'" 42501
 denied grant_table_private "$b" 'SELECT * FROM family.grants' 42501
 denied cross_household_child_fk "$admin" "INSERT INTO family.record_children(household_id,record_id,profile_id) VALUES ('$h1','$r1','$p3')" 23503
@@ -153,6 +167,7 @@ check restored_records "$before" "$a" 'SELECT household_id,id,title,revision FRO
 check restored_permissions 0 "$b" 'SELECT count(*) FROM family.records'
 check restored_links 1 "$a" 'SELECT count(*) FROM family.links'
 # Graph qualification in the restored disposable database.
+check related_result_expired_origin "" "$b" "SELECT family.related_result('$h1','$r1',NULL,50)"
 check graph_expired_root "" "$b" "SELECT family.record_graph('$h1','$r1',NULL,2,32)"
 sql "$admin" -c "UPDATE family.grants SET revoked=false,expires_at='2100-01-01 UTC' WHERE login='$b'"
 check graph_owner_nodes 2 "$a" "SELECT jsonb_array_length(family.record_graph('$h1','$r1',NULL,2,32)->'nodes')"
@@ -184,5 +199,12 @@ check graph_shortest_distance 1 "$a" "SELECT family.record_graph('$h1','$r1',NUL
 check graph_restricted_direct 2 "$b" "SELECT jsonb_array_length(family.record_graph('$h1','$r1',NULL,3,32)->'nodes')"
 check graph_restricted_induced_edges 1 "$b" "SELECT jsonb_array_length(family.record_graph('$h1','$r1',NULL,3,32)->'edges')"
 check graph_restricted_cap_no_hidden_signal false "$b" "SELECT family.record_graph('$h1','$r1',NULL,3,2)->>'truncated'"
+
+check related_result_restored_hidden_origin "" "$b" "SELECT family.related_result('$h1','$r2',NULL,50)"
+check related_result_visible_lookahead 2 "$a" "SELECT jsonb_array_length(family.related_result('$h1','$r1',NULL,1))"
+check related_result_order "$r2|$r5" "$a" "SELECT concat_ws('|',g#>>'{0,id}',g#>>'{1,id}') FROM (SELECT family.related_result('$h1','$r1',NULL,1) g) q"
+check related_result_cursor "$r5" "$a" "SELECT family.related_result('$h1','$r1','$r2',1)#>>'{0,id}'"
+check related_result_hidden_no_lookahead 1 "$b" "SELECT jsonb_array_length(family.related_result('$h1','$r1',NULL,1))"
+check related_result_scope_projection "$p1" "$b" "SELECT family.related_result('$h1','$r1',NULL,1)#>>'{0,profile_ids,0}'"
 
 printf 'Verified %s PostgreSQL contract checks\n' "$count"

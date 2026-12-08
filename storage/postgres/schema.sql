@@ -308,4 +308,30 @@ $$;
 REVOKE ALL ON FUNCTION family.record_graph(uuid,uuid,uuid,integer,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION family.record_graph(uuid,uuid,uuid,integer,integer)
  TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
+-- One response envelope distinguishes inaccessible origin from visible empty page.
+-- Invoker RLS remains active. Authorization timing under concurrent changes
+-- still follows the existing volatile can_access policy.
+CREATE FUNCTION family.related_result(h uuid,source_id uuid,after_id uuid,page_size integer)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,family AS $$
+ WITH origin AS MATERIALIZED (
+  SELECT r.id FROM family.records r
+  WHERE r.household_id=h AND r.id=source_id AND page_size BETWEEN 1 AND 50
+ ), page AS MATERIALIZED (
+  SELECT r.id,r.kind,r.scope_kind,
+   ARRAY(SELECT c.profile_id FROM family.record_children c
+    WHERE c.household_id=r.household_id AND c.record_id=r.id ORDER BY c.profile_id) AS profile_ids,
+   r.revision,r.title,r.due_at
+  FROM origin o
+  JOIN family.links l ON l.household_id=h AND (l.a=o.id OR l.b=o.id)
+  JOIN family.records r ON r.household_id=h AND r.id=CASE WHEN l.a=o.id THEN l.b ELSE l.a END
+  WHERE after_id IS NULL OR r.id>after_id
+  ORDER BY r.id LIMIT CASE WHEN page_size BETWEEN 1 AND 50 THEN page_size+1 ELSE 0 END
+ )
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM origin)
+  THEN coalesce((SELECT jsonb_agg(to_jsonb(p) ORDER BY p.id) FROM page p),'[]'::jsonb)
+  ELSE NULL END;
+$$;
+REVOKE ALL ON FUNCTION family.related_result(uuid,uuid,uuid,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION family.related_result(uuid,uuid,uuid,integer)
+ TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
 COMMIT;
