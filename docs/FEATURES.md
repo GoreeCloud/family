@@ -39,3 +39,5 @@ Protected PostgreSQL creation: 70 isolated checks passed with PostgreSQL 18.7, i
 Typed creation: 79 Rust tests (7 added), shared content validation, explicit canonical scopes, adapter-controlled ID and revision-only-plus-ID receipt, denied/hidden/collision/capacity error mapping and one-shot trusted fixture allocation. PostgreSQL 70 prior checks unchanged; no actual driver or live API.
 
 PostgreSQL Knowledge Graph fixture: 97 isolated database checks (27 added) verify bounded visible traversal, hidden bridges, cycles, shortest paths, scopes and visible truncation after restoration. No direct Rust database adapter or production graph endpoint.
+
+Storage response contract: 86 Rust tests (7 added) validate decoded rows, page shape, mutation receipts and edge endpoints. Targeted cached dependency checksum and advisory review documented; driver remains unadmitted.

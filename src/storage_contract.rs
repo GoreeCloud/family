@@ -1,0 +1,260 @@
+//! Driver-neutral validation of decoded PostgreSQL fixture records.
+//! No connection, SQL execution, JSON parser, or authentication implementation.
+use crate::api::{ApiError, MAX_DUE_TIMESTAMP, MAX_PAGE_SIZE, MAX_REVISION};
+use crate::repository::{RecordId, RecordKind, RecordView, MAX_TITLE_BYTES};
+use crate::{ProfileId, Scope};
+use std::collections::BTreeSet;
+
+/// Values supplied by a future typed database driver, never by a client.
+/// All malformed backend values fail closed without echoing their contents.
+pub struct DecodedRow {
+    pub id: u128,
+    pub kind: String,
+    pub scope_kind: String,
+    pub profile_ids: Vec<u128>,
+    pub revision: i64,
+    pub title: String,
+    pub due_at: Option<i64>,
+}
+pub fn decode_record(row: DecodedRow) -> Result<RecordView, ApiError> {
+    let invalid = ApiError::BackendUnavailable;
+    let kind = match row.kind.as_str() {
+        "appointment" => RecordKind::Appointment,
+        "event" => RecordKind::Event,
+        "task" => RecordKind::Task,
+        "note" => RecordKind::Note,
+        "reminder" => RecordKind::Reminder,
+        _ => return Err(invalid),
+    };
+    if row.id == 0
+        || row.revision <= 0
+        || row.title.trim().is_empty()
+        || row.title.len() > MAX_TITLE_BYTES
+        || row.title.chars().any(char::is_control)
+        || row
+            .due_at
+            .is_some_and(|t| t < 0 || t as u64 > MAX_DUE_TIMESTAMP)
+    {
+        return Err(invalid);
+    }
+    let scopes = match row.scope_kind.as_str() {
+        "household" if row.profile_ids.is_empty() => vec![Scope::Household],
+        "child"
+            if (1..=64).contains(&row.profile_ids.len())
+                && row.profile_ids.iter().all(|id| *id != 0)
+                && row.profile_ids.windows(2).all(|w| w[0] < w[1]) =>
+        {
+            row.profile_ids
+                .into_iter()
+                .map(|id| Scope::Child(ProfileId(id)))
+                .collect()
+        }
+        _ => return Err(invalid),
+    };
+    Ok(RecordView {
+        id: RecordId(row.id),
+        kind,
+        scopes,
+        revision: row.revision as u64,
+        title: row.title,
+        due_at: row.due_at.map(|t| t as u64),
+    })
+}
+
+/// Verify the SQL page shape before exposing records or a continuation cursor.
+/// This verifies response invariants, not authorization or database identity.
+pub fn decode_page(
+    rows: Vec<DecodedRow>,
+    after: Option<RecordId>,
+    child: Option<ProfileId>,
+    limit: usize,
+) -> Result<crate::api::Page, ApiError> {
+    if !(1..=MAX_PAGE_SIZE).contains(&limit) || rows.len() > limit + 1 {
+        return Err(ApiError::BackendUnavailable);
+    }
+    let mut records = Vec::with_capacity(rows.len());
+    let mut previous = after;
+    for row in rows {
+        let record = decode_record(row)?;
+        if previous.is_some_and(|p| record.id <= p)
+            || child.is_some_and(|c| !record.scopes.contains(&Scope::Child(c)))
+        {
+            return Err(ApiError::BackendUnavailable);
+        }
+        previous = Some(record.id);
+        records.push(record);
+    }
+    let more = records.len() > limit;
+    records.truncate(limit);
+    let next_after = if more {
+        records.last().map(|r| r.id)
+    } else {
+        None
+    };
+    Ok(crate::api::Page {
+        records,
+        next_after,
+    })
+}
+/// Validate metadata-only mutation receipts. NULL means unavailable; unexpected
+/// revisions are backend failures, not success. No automatic retry.
+pub fn decode_created(id: Option<u128>) -> Result<RecordId, ApiError> {
+    match id {
+        Some(0) => Err(ApiError::BackendUnavailable),
+        Some(id) => Ok(RecordId(id)),
+        None => Err(ApiError::Unavailable),
+    }
+}
+pub fn decode_updated(expected: u64, actual: Option<i64>) -> Result<u64, ApiError> {
+    match actual {
+        None => Err(ApiError::Unavailable),
+        Some(n) if expected > 0 && expected < MAX_REVISION && n > 0 && n as u64 == expected + 1 => {
+            Ok(n as u64)
+        }
+        _ => Err(ApiError::BackendUnavailable),
+    }
+}
+/// A future adapter must reject graph edges with endpoints absent from its
+/// returned node set. This is response-shape checking, not graph authorization.
+pub fn validate_edges(nodes: &[RecordId], edges: &[(RecordId, RecordId)]) -> Result<(), ApiError> {
+    let visible: BTreeSet<_> = nodes.iter().copied().collect();
+    if nodes.is_empty()
+        || nodes.len() > 32
+        || visible.len() != nodes.len()
+        || edges.windows(2).any(|w| w[0] >= w[1])
+        || edges
+            .iter()
+            .any(|(a, b)| a >= b || !visible.contains(a) || !visible.contains(b))
+    {
+        return Err(ApiError::BackendUnavailable);
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn row(id: u128) -> DecodedRow {
+        DecodedRow {
+            id,
+            kind: "appointment".into(),
+            scope_kind: "child".into(),
+            profile_ids: vec![10, 11],
+            revision: 1,
+            title: "Synthetic record".into(),
+            due_at: Some(0),
+        }
+    }
+    #[test]
+    fn valid_record_and_household() {
+        let v = decode_record(row(1)).unwrap();
+        assert_eq!(
+            v.scopes,
+            vec![Scope::Child(ProfileId(10)), Scope::Child(ProfileId(11))]
+        );
+        let mut r = row(2);
+        r.scope_kind = "household".into();
+        r.profile_ids.clear();
+        assert_eq!(decode_record(r).unwrap().scopes, vec![Scope::Household]);
+    }
+    #[test]
+    fn malformed_identity_kind_scope() {
+        let mut r = row(0);
+        assert!(decode_record(r).is_err());
+        r = row(1);
+        r.kind = "health".into();
+        assert!(decode_record(r).is_err());
+        for ids in [
+            vec![],
+            vec![0],
+            vec![10, 10],
+            vec![11, 10],
+            (1..=65).collect(),
+        ] {
+            let mut r = row(1);
+            r.profile_ids = ids;
+            assert!(decode_record(r).is_err());
+        }
+        let mut r = row(1);
+        r.scope_kind = "household".into();
+        assert!(decode_record(r).is_err());
+    }
+    #[test]
+    fn malformed_content_and_revision() {
+        for title in ["", "\n", "\u{2003}"] {
+            let mut r = row(1);
+            r.title = title.into();
+            assert!(decode_record(r).is_err());
+        }
+        let mut r = row(1);
+        r.title = "é".repeat(121);
+        assert!(decode_record(r).is_err());
+        for revision in [0, -1] {
+            let mut r = row(1);
+            r.revision = revision;
+            assert!(decode_record(r).is_err());
+        }
+        for due in [-1, MAX_DUE_TIMESTAMP as i64 + 1] {
+            let mut r = row(1);
+            r.due_at = Some(due);
+            assert!(decode_record(r).is_err());
+        }
+    }
+    #[test]
+    fn page_lookahead_and_final() {
+        let p = decode_page(
+            vec![row(2), row(3)],
+            Some(RecordId(1)),
+            Some(ProfileId(10)),
+            1,
+        )
+        .unwrap();
+        assert_eq!(p.records.len(), 1);
+        assert_eq!(p.next_after, Some(RecordId(2)));
+        assert_eq!(
+            decode_page(vec![row(3)], Some(RecordId(2)), None, 1)
+                .unwrap()
+                .next_after,
+            None
+        );
+    }
+    #[test]
+    fn page_rejects_cursor_duplicate_scope_and_excess() {
+        assert!(decode_page(vec![row(1)], Some(RecordId(1)), None, 1).is_err());
+        assert!(decode_page(vec![row(1), row(1)], None, None, 1).is_err());
+        assert!(decode_page(vec![row(2), row(1)], None, None, 1).is_err());
+        assert!(decode_page(vec![row(1)], None, Some(ProfileId(99)), 1).is_err());
+        assert!(decode_page(vec![row(1), row(2), row(3)], None, None, 1).is_err());
+        assert!(decode_page(vec![], None, None, usize::MAX).is_err());
+    }
+    #[test]
+    fn mutation_receipts_fail_closed() {
+        assert_eq!(decode_created(None), Err(ApiError::Unavailable));
+        assert_eq!(decode_created(Some(0)), Err(ApiError::BackendUnavailable));
+        assert_eq!(decode_created(Some(1)), Ok(RecordId(1)));
+        assert_eq!(decode_updated(1, Some(2)), Ok(2));
+        assert_eq!(decode_updated(1, None), Err(ApiError::Unavailable));
+        for n in [0, 1, 3, -1] {
+            assert_eq!(
+                decode_updated(1, Some(n)),
+                Err(ApiError::BackendUnavailable)
+            );
+        }
+        assert!(decode_updated(MAX_REVISION, Some(i64::MAX)).is_err());
+    }
+    #[test]
+    fn graph_edge_response_integrity() {
+        let a = RecordId(1);
+        let b = RecordId(2);
+        let c = RecordId(3);
+        assert!(validate_edges(&[a, b], &[(a, b)]).is_ok());
+        for edges in [
+            vec![(a, c)],
+            vec![(a, a)],
+            vec![(b, a)],
+            vec![(a, b), (a, b)],
+        ] {
+            assert!(validate_edges(&[a, b], &edges).is_err());
+        }
+        assert!(validate_edges(&[a, a], &[]).is_err());
+    }
+}

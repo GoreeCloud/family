@@ -19,3 +19,6 @@ Driver admission follow-up: cached postgres-protocol 0.6.13 requires sha2 ^0.11;
 
 ## PostgreSQL graph projection candidate
 The SQL graph function now provides an invoker RLS-protected JSONB projection corresponding to the typed Rust Graph query: visible nodes with shortest distances, induced visible edges, visible-only truncation. Invalid/unavailable roots return NULL; caller must map validated inputs/errors and decode UUID, revisions and timestamps safely. Depth/node limits match Rust; SQL materialization rejects more than 256 visible records. Shared case tests passed independently, not through a differential Rust/SQL adapter. Production transaction and revocation consistency, direct driver and performance remain outstanding.
+
+## Driver-neutral response validation
+The storage_contract module checks already-decoded row kinds, IDs, scopes, revisions, titles, timestamps, ordered pages/cursors, requested child scope, mutation receipt revisions and induced edge endpoints. Malformed backend values fail closed; no raw database error or data is echoed. This is shape validation, not authorization, graph distance validation, protocol decoding or a direct driver. See DRIVER-ADMISSION.md for the incomplete dependency gate.
