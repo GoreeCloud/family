@@ -152,4 +152,37 @@ db=family_restore
 check restored_records "$before" "$a" 'SELECT household_id,id,title,revision FROM family.records ORDER BY id'
 check restored_permissions 0 "$b" 'SELECT count(*) FROM family.records'
 check restored_links 1 "$a" 'SELECT count(*) FROM family.links'
+# Graph qualification in the restored disposable database.
+check graph_expired_root "" "$b" "SELECT family.record_graph('$h1','$r1',NULL,2,32)"
+sql "$admin" -c "UPDATE family.grants SET revoked=false,expires_at='2100-01-01 UTC' WHERE login='$b'"
+check graph_owner_nodes 2 "$a" "SELECT jsonb_array_length(family.record_graph('$h1','$r1',NULL,2,32)->'nodes')"
+check graph_owner_edges 1 "$a" "SELECT jsonb_array_length(family.record_graph('$h1','$r1',NULL,2,32)->'edges')"
+check graph_hidden_root "" "$b" "SELECT family.record_graph('$h1','$r2',NULL,2,32)"
+check graph_missing_root "" "$b" "SELECT family.record_graph('$h1','$r5',NULL,2,32)"
+check graph_filtered_root "" "$a" "SELECT family.record_graph('$h1','$r1','$p2',2,32)"
+check graph_cross_household "" "$a" "SELECT family.record_graph('$h2','$r1',NULL,2,32)"
+check graph_same_id_other_household 'Synthetic other household' "$c" "SELECT family.record_graph('$h2','$r1',NULL,2,32)#>>'{nodes,0,record,title}'"
+check graph_restricted_single_node 1 "$b" "SELECT jsonb_array_length(family.record_graph('$h1','$r1',NULL,3,32)->'nodes')"
+check graph_hidden_no_truncation false "$b" "SELECT family.record_graph('$h1','$r1',NULL,3,1)->>'truncated'"
+check graph_visible_truncation true "$a" "SELECT family.record_graph('$h1','$r1',NULL,3,1)->>'truncated'"
+check graph_invalid_depth "" "$a" "SELECT family.record_graph('$h1','$r1',NULL,4,32)"
+check graph_invalid_limit "" "$a" "SELECT family.record_graph('$h1','$r1',NULL,2,33)"
+check graph_null_limit "" "$a" "SELECT family.record_graph('$h1','$r1',NULL,2,NULL)"
+check graph_node_fields 'appointment|3|1' "$a" "SELECT concat_ws('|',g#>>'{nodes,0,record,kind}',g#>>'{nodes,0,record,revision}',jsonb_array_length(g#>'{nodes,0,record,profile_ids}')) FROM (SELECT family.record_graph('$h1','$r1',NULL,2,32) g) q"
+# A child-visible record linked solely through a hidden sibling record.
+sql "$admin" -c "BEGIN; INSERT INTO family.records(household_id,id,kind,scope_kind,title) VALUES ('$h1','$r5','appointment','child','Synthetic graph destination'); INSERT INTO family.record_children(household_id,record_id,profile_id) VALUES ('$h1','$r5','$p1'); INSERT INTO family.links VALUES ('$h1','$r2','$r5'); COMMIT"
+check graph_hidden_bridge 1 "$b" "SELECT jsonb_array_length(family.record_graph('$h1','$r1',NULL,3,32)->'nodes')"
+check graph_child_filtered_bridge 1 "$a" "SELECT jsonb_array_length(family.record_graph('$h1','$r1','$p1',3,32)->'nodes')"
+check graph_owner_two_hop 2 "$a" "SELECT family.record_graph('$h1','$r1',NULL,2,32)#>>'{nodes,2,distance}'"
+check graph_depth_boundary 2 "$a" "SELECT jsonb_array_length(family.record_graph('$h1','$r1',NULL,1,32)->'nodes')"
+check graph_depth_not_truncation false "$a" "SELECT family.record_graph('$h1','$r1',NULL,1,2)->>'truncated'"
+check graph_cap_truncation true "$a" "SELECT family.record_graph('$h1','$r1',NULL,2,2)->>'truncated'"
+sql "$admin" -c "INSERT INTO family.links VALUES ('$h1','$r1','$r5')"
+check graph_cycle_nodes 3 "$a" "SELECT jsonb_array_length(family.record_graph('$h1','$r1',NULL,3,32)->'nodes')"
+check graph_cycle_edges 3 "$a" "SELECT jsonb_array_length(family.record_graph('$h1','$r1',NULL,3,32)->'edges')"
+check graph_shortest_distance 1 "$a" "SELECT family.record_graph('$h1','$r1',NULL,3,32)#>>'{nodes,2,distance}'"
+check graph_restricted_direct 2 "$b" "SELECT jsonb_array_length(family.record_graph('$h1','$r1',NULL,3,32)->'nodes')"
+check graph_restricted_induced_edges 1 "$b" "SELECT jsonb_array_length(family.record_graph('$h1','$r1',NULL,3,32)->'edges')"
+check graph_restricted_cap_no_hidden_signal false "$b" "SELECT family.record_graph('$h1','$r1',NULL,3,2)->>'truncated'"
+
 printf 'Verified %s PostgreSQL contract checks\n' "$count"

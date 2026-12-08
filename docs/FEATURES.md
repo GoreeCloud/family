@@ -37,3 +37,5 @@ Lifetime Profile Transfer: experimental metadata-only policy with fixed recipien
 Protected PostgreSQL creation: 70 isolated checks passed with PostgreSQL 18.7, including 23 additional creation checks and restored newly created records. No live server, direct Rust database connection, API creation endpoint or actual data.
 
 Typed creation: 79 Rust tests (7 added), shared content validation, explicit canonical scopes, adapter-controlled ID and revision-only-plus-ID receipt, denied/hidden/collision/capacity error mapping and one-shot trusted fixture allocation. PostgreSQL 70 prior checks unchanged; no actual driver or live API.
+
+PostgreSQL Knowledge Graph fixture: 97 isolated database checks (27 added) verify bounded visible traversal, hidden bridges, cycles, shortest paths, scopes and visible truncation after restoration. No direct Rust database adapter or production graph endpoint.

@@ -248,4 +248,64 @@ $$;
 REVOKE ALL ON FUNCTION family.create_record(uuid,text,text,uuid[],text,timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION family.create_record(uuid,text,text,uuid[],text,timestamptz)
  TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
+-- Bounded graph projection under existing invoker RLS. No principal override.
+CREATE FUNCTION family.record_graph(h uuid,root_id uuid,child uuid,max_depth integer,node_limit integer)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER
+SET search_path=pg_catalog,family AS $$
+DECLARE
+ visible jsonb; visible_edges jsonb; visible_count integer;
+ seen uuid[]; distances integer[]; pos integer:=1; current_id uuid; current_depth integer; neighbor uuid;
+ result_nodes jsonb:='[]'::jsonb; result_edges jsonb; truncated boolean:=false;
+BEGIN
+ IF h IS NULL OR root_id IS NULL OR max_depth IS NULL OR node_limit IS NULL
+ OR max_depth NOT BETWEEN 1 AND 3 OR node_limit NOT BETWEEN 1 AND 32 THEN RETURN NULL; END IF;
+ -- Materialize only readable, child-filtered records and edges with two visible
+ -- endpoints in one command. Never traverse an excluded intermediate record.
+ WITH nodes AS MATERIALIZED (
+  SELECT r.id,r.kind,r.scope_kind,
+   ARRAY(SELECT c.profile_id FROM family.record_children c
+    WHERE c.household_id=r.household_id AND c.record_id=r.id ORDER BY c.profile_id) AS profile_ids,
+   r.revision,r.title,r.due_at
+  FROM family.records r WHERE r.household_id=h
+   AND (child IS NULL OR EXISTS(SELECT 1 FROM family.record_children c
+     WHERE c.household_id=r.household_id AND c.record_id=r.id AND c.profile_id=child))
+  ORDER BY r.id LIMIT 257
+ ), edges AS MATERIALIZED (
+  SELECT l.a,l.b FROM family.links l JOIN nodes na ON na.id=l.a JOIN nodes nb ON nb.id=l.b
+  WHERE l.household_id=h
+ )
+ SELECT coalesce((SELECT jsonb_object_agg(n.id::text,to_jsonb(n)) FROM nodes n),'{}'::jsonb),
+        coalesce((SELECT jsonb_agg(jsonb_build_array(e.a,e.b) ORDER BY e.a,e.b) FROM edges e),'[]'::jsonb),
+        (SELECT count(*)::integer FROM nodes)
+ INTO visible,visible_edges,visible_count;
+ IF visible_count>256 OR NOT (visible ? root_id::text) THEN RETURN NULL; END IF;
+ seen:=ARRAY[root_id]; distances:=ARRAY[0];
+ WHILE pos<=cardinality(seen) LOOP
+  current_id:=seen[pos]; current_depth:=distances[pos];
+  result_nodes:=result_nodes||jsonb_build_array(jsonb_build_object('record',visible->current_id::text,'distance',current_depth));
+  IF current_depth<max_depth THEN
+   FOR neighbor IN
+    SELECT DISTINCT (CASE WHEN e->>0=current_id::text THEN e->>1 ELSE e->>0 END)::uuid
+    FROM jsonb_array_elements(visible_edges) e
+    WHERE e->>0=current_id::text OR e->>1=current_id::text
+    ORDER BY 1
+   LOOP
+    IF NOT neighbor=ANY(seen) THEN
+     IF cardinality(seen)>=node_limit THEN truncated:=true;
+     ELSE seen:=array_append(seen,neighbor); distances:=array_append(distances,current_depth+1);
+     END IF;
+    END IF;
+   END LOOP;
+  END IF;
+  pos:=pos+1;
+ END LOOP;
+ SELECT coalesce(jsonb_agg(e ORDER BY (e->>0)::uuid,(e->>1)::uuid),'[]'::jsonb) INTO result_edges
+ FROM jsonb_array_elements(visible_edges) e
+ WHERE (e->>0)::uuid=ANY(seen) AND (e->>1)::uuid=ANY(seen);
+ RETURN jsonb_build_object('nodes',result_nodes,'edges',result_edges,'truncated',truncated);
+END;
+$$;
+REVOKE ALL ON FUNCTION family.record_graph(uuid,uuid,uuid,integer,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION family.record_graph(uuid,uuid,uuid,integer,integer)
+ TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
 COMMIT;
