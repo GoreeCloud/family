@@ -108,6 +108,17 @@ function graph({root,child="all",depth=2,limit=16}={},source=fixtures){
  for(const id of [...seen].sort())for(const other of neighbors(id))if(id<other&&seen.has(other))edges.push([id,other]);
  return {nodes:queue,edges,truncated};
 }
-const api=Object.freeze({fixtures,select,related,KINDS,TITLES,validDay,shiftDay,weekDays,makeRecord,reviseRecord,visitPlan,addVisitStep,visitProgress,timeline,briefing,graph});
+// Fictional disclosure only. This client model is not an authorization boundary.
+const CARD_FIELDS=Object.freeze([
+ Object.freeze({key:"label",label:"Display label",value:"Fictional child label"}),
+ Object.freeze({key:"contact",label:"Emergency contact",value:"Fictional contact placeholder; no phone number"}),
+ Object.freeze({key:"allergy",label:"Allergy summary",value:"Fictional allergy placeholder; status unknown"}),
+ Object.freeze({key:"care",label:"Care note",value:"Fictional care-note placeholder; no instructions"})
+]);
+function emergencyPreview({child,fields,confirmed=false}={}){
+ if(!["a","b"].includes(child)||confirmed!==true||!Array.isArray(fields)||!fields.length||fields.length>4||new Set(fields).size!==fields.length||fields.some(key=>!CARD_FIELDS.some(f=>f.key===key)))return null;
+ return {child,lines:CARD_FIELDS.filter(f=>fields.includes(f.key))};
+}
+const api=Object.freeze({fixtures,select,related,KINDS,TITLES,validDay,shiftDay,weekDays,makeRecord,reviseRecord,visitPlan,addVisitStep,visitProgress,timeline,briefing,graph,CARD_FIELDS,emergencyPreview});
 if(typeof module==="object"&&module.exports)module.exports=api;else root.FamilyPreview=api;
 })(globalThis);

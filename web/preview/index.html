@@ -38,6 +38,15 @@
 <label>Record type<select id="timeline-kind"><option value="all">All types</option></select></label>
 <label>Order<select id="timeline-order"><option value="newest">Newest dates first</option><option value="oldest">Oldest dates first</option></select></label>
 </section>
+<section id="emergency-section" class="emergency-section" aria-labelledby="emergency-heading" hidden>
+<p class="eyebrow">SELECTIVE DISCLOSURE</p><h2 id="emergency-heading">Emergency Information Card</h2>
+<p class="muted">Fictional preview only. Not valid for emergency or medical use. Choose one child and explicitly select the fields to show.</p>
+<fieldset id="card-fields"><legend>Fields to include</legend><div id="card-options"></div></fieldset>
+<p id="card-scope" class="muted" role="status"></p>
+<div class="card-actions"><button id="card-reveal" class="action" type="button" disabled>Preview selected fields</button><button id="card-clear" class="quiet" type="button">Clear selection</button></div>
+<div id="card-output" class="card-output" aria-live="polite" hidden></div>
+<p class="muted">Preview clears after 60 seconds, on field or child changes, navigation, or when the page is hidden. No printing, sharing, downloading, authentication or real medical data in this prototype.</p>
+</section>
 <div class="workspace">
 <section class="content" aria-labelledby="section-title"><div class="section-head"><div><p class="eyebrow" id="section-kicker">YOUR WEEK AT A GLANCE</p><h2 id="section-title">Upcoming</h2></div><span id="count" class="muted" role="status" aria-live="polite"></span></div>
 <div id="records"></div><div id="extras" hidden></div></section>

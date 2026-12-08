@@ -78,8 +78,37 @@ function renderBriefing(){
   groups.append(group);
  }
 }
+let cardTimer=null;
+function clearCard(reset=false){
+ if(cardTimer!==null){clearTimeout(cardTimer);cardTimer=null;}
+ $("card-output").replaceChildren();$("card-output").hidden=true;
+ if(reset)for(const box of $("card-options").querySelectorAll("input"))box.checked=false;
+ $("card-reveal").disabled=!["a","b"].includes(state.child)||!$("card-options").querySelector("input:checked");
+}
+function renderEmergency(){
+ const panel=$("emergency-section");panel.hidden=state.view!=="more";
+ clearCard(panel.hidden);
+ $("card-fields").disabled=!["a","b"].includes(state.child);
+ $("card-scope").textContent=state.child==="all"?"Select Child A or Child B above.":(state.child==="a"?"Child A":"Child B")+" · fictional selection";
+}
+for(const f of model.CARD_FIELDS){
+ const label=el("label","card-option"),box=el("input");box.type="checkbox";box.value=f.key;
+ label.append(box,el("span","",f.label));$("card-options").append(label);
+ box.addEventListener("change",()=>clearCard());
+}
+$("card-clear").addEventListener("click",()=>clearCard(true));
+$("card-reveal").addEventListener("click",()=>{
+ const fields=[...$("card-options").querySelectorAll("input:checked")].map(b=>b.value);
+ const preview=model.emergencyPreview({child:state.child,fields,confirmed:true});
+ clearCard();if(!preview||state.view!=="more")return;
+ const out=$("card-output");out.append(el("h3","","Fictional disclosure preview"),el("p","muted",preview.child==="a"?"Child A":"Child B"));
+ const dl=el("dl");for(const line of preview.lines){dl.append(el("dt","",line.label),el("dd","",line.value));}out.append(dl);out.hidden=false;
+ cardTimer=setTimeout(()=>clearCard(true),60000);
+});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)clearCard(true);});
+window.addEventListener("pagehide",()=>clearCard(true));
 function render(){
-renderCalendar();renderBriefing();
+renderCalendar();renderBriefing();renderEmergency();
 $("timeline-controls").hidden=state.view!=="children";
 const records=state.view==="children"?model.timeline({child:state.child,query:state.query,kind:state.timelineKind,order:state.timelineOrder},state.records):model.select({...state,day:state.view==="calendar"?state.day:null,week:state.view==="calendar"?model.weekDays(state.weekStart):null},state.records);const [heading,kicker,title]=headings[state.view];
 $("heading").textContent=heading;$("section-kicker").textContent=kicker;$("section-title").textContent=title;
@@ -101,7 +130,7 @@ if(!extra.hidden)extra.append(el("h3","","Planned private modules"),el("p","mute
 renderDetail(records);
 }
 $("nav").addEventListener("click",e=>{const b=e.target.closest("button[data-view]");if(b){state.view=b.dataset.view;state.selected=null;state.day=null;render();}});
-$("scope").addEventListener("click",e=>{const b=e.target.closest("button[data-child]");if(b){state.child=b.dataset.child;state.selected=null;render();}});
+$("scope").addEventListener("click",e=>{const b=e.target.closest("button[data-child]");if(b){clearCard(true);state.child=b.dataset.child;state.selected=null;render();}});
 $("search").addEventListener("input",e=>{state.query=e.target.value;state.selected=null;render();});
 $("theme").addEventListener("click",()=>{state.dark=!state.dark;document.documentElement.dataset.gcTheme=state.dark?"dark":"light";$("theme").setAttribute("aria-pressed",String(state.dark));$("theme").textContent=state.dark?"Light mode":"Dark mode";});
 function fillTitles(){const select=$("form-title");select.replaceChildren();for(const title of model.TITLES[$("form-kind").value]){const option=el("option","",title);option.value=title;select.append(option);}}

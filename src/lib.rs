@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod api;
+pub mod emergency;
 pub mod repository;
 
 use std::collections::BTreeSet;
