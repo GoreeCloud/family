@@ -1,0 +1,7 @@
+# Synthetic record repository
+
+Development-only in-memory contract. Fixture inputs establish profile ownership, membership and grants; they are trusted, not an authentication endpoint. No real records, encryption, durable database, network, profile management, delete, sync, or medical/identity payloads.
+
+Appointment, event, task, note and reminder kinds map to data-class permissions. Create and update require read and write; reads resolve stored household, scope and kind. Shared records require grants for every child. List and related queries filter authorization before returning views. Missing and inaccessible items return Unavailable. Scope and class are immutable in this model. Updates require exact revision; rejected edits leave prior content intact. Links are undirected, idempotent and require read/write access to both endpoints; listing rechecks both.
+
+Provisional bounds: 256 records and 256 links per household; 240 UTF-8 bytes per title; control characters rejected. These are fixture bounds, not production quotas. Capacity within a household can reveal aggregate occupancy and requires production review; caller-selected IDs and trusted fixture sessions are not safe public API inputs. Production must derive opaque IDs, session, time and scope from trusted state, use transactional locking and constrained foreign keys, separate sensitive storage, and test revocation races and error side channels. No user data or production integration.
