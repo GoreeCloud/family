@@ -1,0 +1,13 @@
+# Features
+
+## Implemented
+No functional features verified; this is a documentation-only baseline.
+
+## Planned
+- Household and child profiles, family-wide and individual dashboards, calendar and agenda, recurring appointments/events, tasks, reminders and notes.
+- Personal identity information, health histories, clinician and parent provenance, medication records, injuries/recovery, growth, documents and scoped emergency sharing.
+- Education, activities, routines, milestones, life timeline, linked records, appointment preparation, document inbox and daily briefing.
+- Local-only and self-hosted use, native Android, PWA, CLI, scoped API, encrypted storage and backups, caregiver permissions, masked identity fields, selective export and deletion.
+- Optional consent-scoped integrations, FHIR/CalDAV/iCalendar import/export, reviewed AI assistance and offline sync subject to qualification.
+
+No clinical diagnosis, medication decisions, default location tracking, public child profiles or external AI processing of sensitive records by default.
