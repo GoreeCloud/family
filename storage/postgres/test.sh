@@ -289,4 +289,59 @@ check history_revoked_editor "" "$b" "SELECT family.change_history('$h1','$r1')"
 check patch_revoked_editor "" "$b" "SELECT family.patch_record('$h1','$r1',41,true,'Denied',false,NULL)"
 check revoked_editor_can_still_read 41 "$b" "SELECT revision FROM family.records WHERE id='$r1'"
 
+# Sharing Pass provenance and lifecycle (fixture administrator provisions identity assertions).
+sql "$admin" -c "INSERT INTO family.sharing_accounts VALUES ('$a'),('$b'),('$c'); INSERT INTO family.sharing_admins VALUES ('$h1','$a'); INSERT INTO family.sharing_step_up VALUES ('$h1','$a',clock_timestamp()),('$h1','$b',clock_timestamp()),('$h1','$c',clock_timestamp())"
+denied pass_direct_table "$b" "SELECT * FROM family.sharing_passes" 42501
+denied pass_direct_attestation "$b" "UPDATE family.sharing_step_up SET verified_at=clock_timestamp()" 42501
+denied pass_private_helper "$b" "SELECT family.scope_permitted('$h1',ARRAY['$p1'::uuid],'schedule','read',clock_timestamp())" 42501
+check pass_nonadmin_denied "" "$b" "SELECT family.offer_pass('$h1','$c',ARRAY['$p1'::uuid],ARRAY['schedule'],ARRAY[true],60,3600,true)"
+check pass_sensitive_denied "" "$a" "SELECT family.offer_pass('$h1','$b',ARRAY['$p2'::uuid],ARRAY['health'],ARRAY[true],60,3600,true)"
+check pass_foreign_scope_denied "" "$a" "SELECT family.offer_pass('$h1','$b',ARRAY['$p3'::uuid],ARRAY['schedule'],ARRAY[true],60,3600,true)"
+check pass_duplicate_scope_denied "" "$a" "SELECT family.offer_pass('$h1','$b',ARRAY['$p2'::uuid,'$p2'::uuid],ARRAY['schedule','schedule'],ARRAY[true,false],60,3600,true)"
+check pass_unconfirmed_denied "" "$a" "SELECT family.offer_pass('$h1','$b',ARRAY['$p2'::uuid],ARRAY['schedule'],ARRAY[true],60,3600,false)"
+pass="$(sql "$a" -c "SELECT family.offer_pass('$h1','$b',ARRAY['$p2'::uuid],ARRAY['schedule'],ARRAY[true],60,3600,true)")"
+[[ "$pass" =~ ^[0-9a-f-]{36}$ ]] || { echo 'FAIL pass issuance'; exit 1; }
+count=$((count+1)); echo 'PASS pass_issued'
+check pass_pending pending "$b" "SELECT family.pass_status('$h1','$pass')->>'state'"
+check pass_pending_no_access 0 "$b" "SELECT count(*) FROM family.records WHERE id='$r2'"
+check pass_stranger_hidden "" "$c" "SELECT family.pass_status('$h1','$pass')"
+check pass_stranger_accept "" "$c" "SELECT family.accept_pass('$h1','$pass',1,true)"
+check pass_decline_confirmation "" "$b" "SELECT family.accept_pass('$h1','$pass',1,false)"
+check pass_wrong_revision "" "$b" "SELECT family.accept_pass('$h1','$pass',2,true)"
+check pass_duplicate_active "" "$a" "SELECT family.offer_pass('$h1','$b',ARRAY['$p2'::uuid],ARRAY['schedule'],ARRAY[true],60,3600,true)"
+sql "$b" -c "SELECT family.accept_pass('$h1','$pass',1,true)" >"$work/a" &
+pid_a=$!
+sql "$b" -c "SELECT family.accept_pass('$h1','$pass',1,true)" >"$work/b" &
+pid_b=$!
+wait "$pid_a"; wait "$pid_b"
+[[ "$(cat "$work/a" "$work/b" | grep -c '^2$')" == 1 ]] || { echo 'FAIL pass acceptance race'; exit 1; }
+count=$((count+1)); echo 'PASS pass_accept_once'
+check pass_accepted accepted "$b" "SELECT family.pass_status('$h1','$pass')->>'state'"
+check pass_selected_read 1 "$b" "SELECT count(*) FROM family.records WHERE id='$r2'"
+check pass_no_scope_composition 0 "$b" "SELECT count(*) FROM family.records WHERE id='$r3'"
+check pass_edit updated "$b" "SELECT family.patch_record('$h1','$r2',1,true,'Shared fixture update',false,NULL)->>'status'"
+check pass_history 2 "$b" "SELECT family.change_history('$h1','$r2')->>'current_revision'"
+check pass_create_selected t "$b" "SELECT family.create_record('$h1','appointment','child',ARRAY['$p2'::uuid],'Shared fixture create',NULL) IS NOT NULL"
+check pass_create_mixed_denied "" "$b" "SELECT family.create_record('$h1','appointment','child',ARRAY['$p1'::uuid,'$p2'::uuid],'Denied',NULL)"
+check pass_create_category_denied "" "$b" "SELECT family.create_record('$h1','note','child',ARRAY['$p2'::uuid],'Denied',NULL)"
+check pass_revocation 3 "$b" "SELECT family.revoke_pass('$h1','$pass',2)"
+check pass_revoked_read 0 "$b" "SELECT count(*) FROM family.records WHERE id='$r2'"
+check pass_preserves_base 1 "$b" "SELECT count(*) FROM family.records WHERE id='$r1'"
+pass2="$(sql "$a" -c "SELECT family.offer_pass('$h1','$b',ARRAY['$p1'::uuid,'$p2'::uuid],ARRAY['schedule','schedule'],ARRAY[false,false],60,3600,true)")"
+[[ "$pass2" =~ ^[0-9a-f-]{36}$ ]]
+check pass_second_accept 2 "$b" "SELECT family.accept_pass('$h1','$pass2',1,true)"
+check pass_complete_shared_read 1 "$b" "SELECT count(*) FROM family.records WHERE id='$r3'"
+check pass_view_no_edit "" "$b" "SELECT family.patch_record('$h1','$r2',2,true,'Denied',false,NULL)"
+sql "$admin" -c "UPDATE family.grants SET revoked=true WHERE household_id='$h1' AND login='$a' AND scope_id='$p2' AND class='schedule' AND action='read'"
+check pass_cascade_grant revoked "$b" "SELECT family.pass_status('$h1','$pass2')->>'state'"
+check pass_cascade_access 0 "$b" "SELECT count(*) FROM family.records WHERE id='$r2'"
+sql "$admin" -c "UPDATE family.grants SET revoked=false WHERE household_id='$h1' AND login='$a' AND scope_id='$p2' AND class='schedule' AND action='read'"
+check pass_no_reactivation revoked "$b" "SELECT family.pass_status('$h1','$pass2')->>'state'"
+pass3="$(sql "$a" -c "SELECT family.offer_pass('$h1','$b',ARRAY['$p2'::uuid],ARRAY['schedule'],ARRAY[true],60,3600,true)")"
+[[ "$pass3" =~ ^[0-9a-f-]{36}$ ]]
+check pass_third_accept 2 "$b" "SELECT family.accept_pass('$h1','$pass3',1,true)"
+sql "$admin" -c "DELETE FROM family.sharing_admins WHERE household_id='$h1' AND login='$a'"
+check pass_cascade_admin revoked "$b" "SELECT family.pass_status('$h1','$pass3')->>'state'"
+check pass_cascade_admin_access 0 "$b" "SELECT count(*) FROM family.records WHERE id='$r2'"
+
 printf 'Verified %s PostgreSQL contract checks\n' "$count"

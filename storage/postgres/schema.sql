@@ -234,6 +234,171 @@ REVOKE ALL ON FUNCTION family.record_page(uuid,uuid,uuid,integer),family.related
 GRANT EXECUTE ON FUNCTION family.record_page(uuid,uuid,uuid,integer),family.related_page(uuid,uuid,uuid,integer)
  TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
 -- Protected record creation. No client-selected record ID or direct table write.
+-- Sharing Passes: separate authorization source, fixture-only identity attestations.
+CREATE TABLE family.sharing_accounts(login name PRIMARY KEY);
+CREATE TABLE family.sharing_admins(
+ household_id uuid NOT NULL REFERENCES family.households(id),login name NOT NULL REFERENCES family.sharing_accounts(login),
+ PRIMARY KEY(household_id,login)
+);
+CREATE TABLE family.sharing_step_up(
+ household_id uuid NOT NULL REFERENCES family.households(id),login name NOT NULL REFERENCES family.sharing_accounts(login),
+ verified_at timestamptz NOT NULL,PRIMARY KEY(household_id,login)
+);
+CREATE TABLE family.sharing_passes(
+ household_id uuid NOT NULL REFERENCES family.households(id),id uuid NOT NULL,
+ issuer name NOT NULL REFERENCES family.sharing_accounts(login),recipient name NOT NULL REFERENCES family.sharing_accounts(login),
+ offered_at timestamptz NOT NULL,offer_expires timestamptz NOT NULL,access_expires timestamptz NOT NULL,
+ state text NOT NULL CHECK(state IN ('pending','accepted','revoked')),revision bigint NOT NULL CHECK(revision BETWEEN 1 AND 3),
+ changed_at timestamptz NOT NULL,PRIMARY KEY(household_id,id),
+ CHECK(issuer<>recipient),CHECK(offered_at<offer_expires AND offer_expires<access_expires),
+ CHECK(offer_expires<=offered_at+interval '24 hours' AND access_expires<=offered_at+interval '30 days')
+);
+CREATE TABLE family.sharing_selections(
+ household_id uuid NOT NULL,pass_id uuid NOT NULL,child uuid NOT NULL,
+ class text NOT NULL CHECK(class IN ('schedule','task','note')),can_edit boolean NOT NULL,
+ PRIMARY KEY(household_id,pass_id,child,class),
+ FOREIGN KEY(household_id,pass_id) REFERENCES family.sharing_passes(household_id,id),
+ FOREIGN KEY(household_id,child) REFERENCES family.profiles(household_id,id)
+);
+ALTER TABLE family.sharing_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE family.sharing_admins ENABLE ROW LEVEL SECURITY;
+ALTER TABLE family.sharing_step_up ENABLE ROW LEVEL SECURITY;
+ALTER TABLE family.sharing_passes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE family.sharing_selections ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON family.sharing_accounts,family.sharing_admins,family.sharing_step_up,family.sharing_passes,family.sharing_selections FROM PUBLIC;
+CREATE TRIGGER sharing_admin_lock BEFORE INSERT OR UPDATE OR DELETE ON family.sharing_admins FOR EACH ROW EXECUTE FUNCTION family.lock_household_change();
+CREATE TRIGGER sharing_step_lock BEFORE INSERT OR UPDATE OR DELETE ON family.sharing_step_up FOR EACH ROW EXECUTE FUNCTION family.lock_household_change();
+CREATE TRIGGER sharing_pass_lock BEFORE INSERT OR UPDATE OR DELETE ON family.sharing_passes FOR EACH ROW EXECUTE FUNCTION family.lock_household_change();
+CREATE TRIGGER sharing_selection_lock BEFORE INSERT OR UPDATE OR DELETE ON family.sharing_selections FOR EACH ROW EXECUTE FUNCTION family.lock_household_change();
+CREATE FUNCTION family.sharing_admin(h uuid,who name) RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
+ SELECT EXISTS(SELECT 1 FROM family.sharing_admins a JOIN family.memberships m USING(household_id,login)
+ WHERE a.household_id=h AND a.login=who);
+$$;
+CREATE FUNCTION family.sharing_fresh(h uuid,t timestamptz) RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
+ SELECT EXISTS(SELECT 1 FROM family.sharing_step_up s WHERE s.household_id=h AND s.login=session_user
+ AND s.verified_at<=t AND s.verified_at>=t-interval '300 seconds');
+$$;
+CREATE FUNCTION family.sharing_supported(h uuid,p uuid,t timestamptz) RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
+ SELECT EXISTS(SELECT 1 FROM family.sharing_passes i WHERE i.household_id=h AND i.id=p
+ AND family.sharing_admin(h,i.issuer)
+ AND EXISTS(SELECT 1 FROM family.sharing_selections s WHERE s.household_id=h AND s.pass_id=p)
+ AND NOT EXISTS(SELECT 1 FROM family.sharing_selections s CROSS JOIN (VALUES('read'),('write')) req(action)
+ WHERE s.household_id=h AND s.pass_id=p AND (req.action='read' OR s.can_edit)
+ AND NOT EXISTS(SELECT 1 FROM family.grants g WHERE g.household_id=h AND g.login=i.issuer AND g.scope_id=s.child
+ AND g.class=s.class AND g.action=req.action AND NOT g.revoked AND g.starts_at<=t AND g.expires_at>=i.access_expires)));
+$$;
+-- A complete source must provide read and, for a write, write over every scope.
+-- Private helper called inside existing definer boundaries; never exposes arbitrary principals.
+CREATE FUNCTION family.scope_permitted(h uuid,scopes uuid[],cls text,requested text,t timestamptz)
+RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
+ SELECT coalesce(cardinality(scopes)>0 AND requested IN ('read','write')
+ AND EXISTS(SELECT 1 FROM family.memberships m WHERE m.household_id=h AND m.login=session_user)
+ AND (
+ NOT EXISTS(SELECT 1 FROM unnest(scopes) x CROSS JOIN (VALUES('read'),('write')) req(action)
+ WHERE (req.action='read' OR requested='write') AND NOT EXISTS(
+ SELECT 1 FROM family.grants g WHERE g.household_id=h AND g.login=session_user AND g.scope_id=x
+ AND g.class=cls AND g.action=req.action AND NOT g.revoked AND g.starts_at<=t AND t<g.expires_at))
+ OR EXISTS(SELECT 1 FROM family.sharing_passes i WHERE i.household_id=h AND i.recipient=session_user
+ AND i.state='accepted' AND i.changed_at<=t AND t<i.access_expires AND family.sharing_supported(h,i.id,t)
+ AND NOT EXISTS(SELECT 1 FROM unnest(scopes) x WHERE NOT EXISTS(
+ SELECT 1 FROM family.sharing_selections s WHERE s.household_id=h AND s.pass_id=i.id AND s.child=x
+ AND s.class=cls AND (requested='read' OR s.can_edit))))
+ ),false);
+$$;
+REVOKE ALL ON FUNCTION family.sharing_admin(uuid,name),family.sharing_fresh(uuid,timestamptz),family.sharing_supported(uuid,uuid,timestamptz),family.scope_permitted(uuid,uuid[],text,text,timestamptz) FROM PUBLIC;
+CREATE OR REPLACE FUNCTION family.can_access(h uuid,r uuid,requested_action text)
+RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+ SELECT EXISTS(SELECT 1 FROM family.records rec WHERE rec.household_id=h AND rec.id=r AND
+ family.scope_permitted(h,CASE WHEN rec.scope_kind='household' THEN ARRAY['00000000-0000-0000-0000-000000000000'::uuid]
+ ELSE ARRAY(SELECT c.profile_id FROM family.record_children c WHERE c.household_id=h AND c.record_id=r) END,rec.class,requested_action,clock_timestamp()));
+$$;
+CREATE OR REPLACE FUNCTION family.can_read(h uuid,r uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+ SELECT current_setting('transaction_isolation')='read committed' AND EXISTS(SELECT 1 FROM family.records rec WHERE rec.household_id=h AND rec.id=r AND
+ family.scope_permitted(h,CASE WHEN rec.scope_kind='household' THEN ARRAY['00000000-0000-0000-0000-000000000000'::uuid]
+ ELSE ARRAY(SELECT c.profile_id FROM family.record_children c WHERE c.household_id=h AND c.record_id=r) END,rec.class,'read',statement_timestamp()));
+$$;
+-- Irreversible invalidation on trusted authority withdrawal. No pass reactivation.
+CREATE FUNCTION family.sharing_cascade() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+DECLARE h uuid; t timestamptz:=clock_timestamp();
+BEGIN
+ IF TG_OP='DELETE' THEN h:=OLD.household_id; ELSE h:=NEW.household_id; END IF;
+ UPDATE family.sharing_passes i SET state='revoked',revision=i.revision+1,changed_at=t
+ WHERE i.household_id=h AND i.state IN ('pending','accepted')
+ AND NOT family.sharing_supported(h,i.id,t);
+ RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION family.sharing_cascade() FROM PUBLIC;
+CREATE TRIGGER cascade_grant AFTER INSERT OR UPDATE OR DELETE ON family.grants FOR EACH ROW EXECUTE FUNCTION family.sharing_cascade();
+CREATE TRIGGER cascade_admin AFTER INSERT OR UPDATE OR DELETE ON family.sharing_admins FOR EACH ROW EXECUTE FUNCTION family.sharing_cascade();
+CREATE TRIGGER cascade_membership AFTER DELETE OR UPDATE ON family.memberships FOR EACH ROW EXECUTE FUNCTION family.sharing_cascade();
+-- Trusted fixture account and attestation provisioning is NOT a public API.
+CREATE FUNCTION family.offer_pass(h uuid,recipient name,children uuid[],classes text[],edits boolean[],offer_seconds integer,access_seconds integer,confirmed boolean)
+RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+DECLARE p uuid:=gen_random_uuid(); t timestamptz;
+BEGIN
+ IF current_setting('transaction_isolation')<>'read committed' OR confirmed IS DISTINCT FROM true
+ OR recipient IS NULL OR recipient=session_user OR children IS NULL OR classes IS NULL OR edits IS NULL
+ OR cardinality(children) NOT BETWEEN 1 AND 16 OR cardinality(children)<>cardinality(classes) OR cardinality(children)<>cardinality(edits)
+ OR array_ndims(children)<>1 OR array_ndims(classes)<>1 OR array_ndims(edits)<>1
+ OR offer_seconds IS NULL OR access_seconds IS NULL OR offer_seconds NOT BETWEEN 1 AND 86400
+ OR access_seconds<=offer_seconds OR access_seconds>2592000 THEN RETURN NULL; END IF;
+ IF EXISTS(SELECT 1 FROM unnest(children,classes,edits) s(child,cls,edit) WHERE child IS NULL OR cls IS NULL OR cls NOT IN ('schedule','task','note') OR edit IS NULL OR child='00000000-0000-0000-0000-000000000000')
+ OR (SELECT count(DISTINCT (child,cls)) FROM unnest(children,classes) s(child,cls))<>cardinality(children) THEN RETURN NULL; END IF;
+ IF NOT family.sharing_admin(h,session_user) THEN RETURN NULL; END IF;
+ PERFORM 1 FROM family.households WHERE id=h FOR UPDATE;
+ t:=clock_timestamp();
+ IF NOT family.sharing_admin(h,session_user) OR NOT family.sharing_fresh(h,t)
+ OR NOT EXISTS(SELECT 1 FROM family.sharing_accounts a WHERE a.login=recipient)
+ OR EXISTS(SELECT 1 FROM unnest(children) x WHERE NOT EXISTS(SELECT 1 FROM family.profiles c WHERE c.household_id=h AND c.id=x))
+ OR (SELECT count(*) FROM family.sharing_passes i WHERE i.household_id=h)>=64
+ OR EXISTS(SELECT 1 FROM family.sharing_passes i WHERE i.household_id=h AND i.recipient=offer_pass.recipient
+ AND ((i.state='pending' AND t<i.offer_expires) OR (i.state='accepted' AND t<i.access_expires))) THEN RETURN NULL; END IF;
+ IF EXISTS(SELECT 1 FROM unnest(children,classes,edits) s(child,cls,edit) CROSS JOIN (VALUES('read'),('write')) req(action)
+ WHERE (req.action='read' OR edit) AND NOT EXISTS(SELECT 1 FROM family.grants g WHERE g.household_id=h AND g.login=session_user AND g.scope_id=child
+ AND g.class=cls AND g.action=req.action AND NOT g.revoked AND g.starts_at<=t AND g.expires_at>=t+make_interval(secs=>access_seconds))) THEN RETURN NULL; END IF;
+ INSERT INTO family.sharing_passes VALUES(h,p,session_user,recipient,t,t+make_interval(secs=>offer_seconds),t+make_interval(secs=>access_seconds),'pending',1,t);
+ INSERT INTO family.sharing_selections SELECT h,p,child,cls,edit FROM unnest(children,classes,edits) s(child,cls,edit);
+ RETURN p;
+END;
+$$;
+CREATE FUNCTION family.pass_status(h uuid,p uuid) RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+ SELECT jsonb_build_object('id',i.id,'revision',i.revision,'state',CASE WHEN (i.state='pending' AND statement_timestamp()>=i.offer_expires) OR (i.state='accepted' AND statement_timestamp()>=i.access_expires) THEN 'expired' ELSE i.state END,
+ 'offer_expires',i.offer_expires,'access_expires',i.access_expires,'selections',(SELECT jsonb_agg(jsonb_build_object('child',s.child,'class',s.class,'can_edit',s.can_edit) ORDER BY s.child,s.class) FROM family.sharing_selections s WHERE s.household_id=h AND s.pass_id=p))
+ FROM family.sharing_passes i WHERE i.household_id=h AND i.id=p AND current_setting('transaction_isolation')='read committed'
+ AND family.sharing_fresh(h,statement_timestamp()) AND (i.recipient=session_user OR family.sharing_admin(h,session_user));
+$$;
+CREATE FUNCTION family.accept_pass(h uuid,p uuid,expected bigint,confirmed boolean) RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+DECLARE i family.sharing_passes%ROWTYPE; t timestamptz;
+BEGIN
+ IF current_setting('transaction_isolation')<>'read committed' OR confirmed IS DISTINCT FROM true OR expected IS DISTINCT FROM 1::bigint
+ OR NOT EXISTS(SELECT 1 FROM family.sharing_passes x WHERE x.household_id=h AND x.id=p AND x.recipient=session_user) THEN RETURN NULL; END IF;
+ PERFORM 1 FROM family.households WHERE id=h FOR UPDATE;
+ t:=clock_timestamp();
+ SELECT * INTO i FROM family.sharing_passes WHERE household_id=h AND id=p;
+ IF NOT FOUND OR i.recipient<>session_user OR i.state<>'pending' OR i.revision<>expected OR t>=i.offer_expires
+ OR NOT family.sharing_fresh(h,t) OR NOT family.sharing_supported(h,p,t) THEN RETURN NULL; END IF;
+ INSERT INTO family.memberships VALUES(h,session_user) ON CONFLICT DO NOTHING;
+ UPDATE family.sharing_passes SET state='accepted',revision=2,changed_at=t WHERE household_id=h AND id=p;
+ RETURN 2;
+END;
+$$;
+CREATE FUNCTION family.revoke_pass(h uuid,p uuid,expected bigint) RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+DECLARE i family.sharing_passes%ROWTYPE; t timestamptz;
+BEGIN
+ IF current_setting('transaction_isolation')<>'read committed' OR NOT EXISTS(SELECT 1 FROM family.sharing_passes x WHERE x.household_id=h AND x.id=p AND (x.recipient=session_user OR family.sharing_admin(h,session_user))) THEN RETURN NULL; END IF;
+ PERFORM 1 FROM family.households WHERE id=h FOR UPDATE;
+ t:=clock_timestamp(); SELECT * INTO i FROM family.sharing_passes WHERE household_id=h AND id=p;
+ IF NOT FOUND OR NOT family.sharing_fresh(h,t) OR (i.recipient<>session_user AND NOT family.sharing_admin(h,session_user))
+ OR expected IS DISTINCT FROM i.revision OR i.state='revoked' THEN RETURN NULL; END IF;
+ UPDATE family.sharing_passes SET state='revoked',revision=i.revision+1,changed_at=t WHERE household_id=h AND id=p;
+ RETURN i.revision+1;
+END;
+$$;
+REVOKE ALL ON FUNCTION family.offer_pass(uuid,name,uuid[],text[],boolean[],integer,integer,boolean),family.pass_status(uuid,uuid),family.accept_pass(uuid,uuid,bigint,boolean),family.revoke_pass(uuid,uuid,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION family.offer_pass(uuid,name,uuid[],text[],boolean[],integer,integer,boolean),family.pass_status(uuid,uuid),family.accept_pass(uuid,uuid,bigint,boolean),family.revoke_pass(uuid,uuid,bigint) TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
+
 CREATE FUNCTION family.create_record(h uuid,new_kind text,new_scope text,children uuid[],new_title text,new_due timestamptz)
 RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path=pg_catalog,family AS $$
@@ -263,10 +428,7 @@ BEGIN
  record_class:=CASE WHEN new_kind='task' THEN 'task' WHEN new_kind='note' THEN 'note' ELSE 'schedule' END;
  scopes:=CASE WHEN new_scope='household' THEN ARRAY[zero_id] ELSE children END;
  IF EXISTS(SELECT 1 FROM unnest(children) x WHERE NOT EXISTS(SELECT 1 FROM family.profiles p WHERE p.household_id=h AND p.id=x))
- OR EXISTS(SELECT 1 FROM unnest(scopes) x CROSS JOIN (VALUES ('read'),('write')) required(action)
- WHERE NOT EXISTS(SELECT 1 FROM family.grants g WHERE g.household_id=h AND g.login=session_user AND g.scope_id=x
- AND g.class=record_class AND g.action=required.action AND NOT g.revoked
- AND g.starts_at<=clock_timestamp() AND clock_timestamp()<g.expires_at))
+ OR NOT family.scope_permitted(h,scopes,record_class,'write',clock_timestamp())
  THEN RETURN NULL; END IF;
  IF (SELECT count(*) FROM family.records r WHERE r.household_id=h)>=256 THEN RETURN NULL; END IF;
  new_id:=gen_random_uuid();
