@@ -41,4 +41,8 @@ The existing PostgreSQL fixture now implements private parenting plans and durab
 
 The SQL fixture adds preceding-day assignment-change markers and scoped read-only terminal receipt retrieval. Historical receipt lookup does not replay writes; the caller must know the request sequence. Unauthorized, pending and missing receipts remain unavailable. See the SQL contract for its 296-check PostgreSQL 16.16 compatibility evidence and limitations. PostgreSQL 18.7 target verification is still blocked. No physical handoff evidence, live driver or production transport is implied.
 
-Internal document revision: rev.5. External document version: 1.0.0. Last edited: 2026-12-14T21:31:35+00:00.
+## Validated parenting storage contract
+
+A dependency-free driver-neutral Rust port and response decoder now validate the scope returned by SQL, contiguous civil-day windows and known terminal receipts. Malformed or failed post-dispatch mutations are uncertain; no automatic retry, and NULL is unavailable rather than proof of conflict. Recovery is read-only for a known proposal reference. The latest proposal must agree with the revision and cannot apply a pending/declined exception. This is a typed boundary, not a concrete driver, session authentication, complete schedule history verification, or a production API. See the PostgreSQL contract and source tests.
+
+Internal document revision: rev.6. External document version: 1.0.0. Last edited: 2026-12-14T21:36:52+00:00.

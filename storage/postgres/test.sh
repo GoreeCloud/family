@@ -411,6 +411,7 @@ l="('$day0'::date+6)"
 v="family.parenting_view('$h1','$plan',$f,$l)"
 check parent_read_a A "$a" "SELECT $v #>>'{days,0,slot}'"
 check parent_read_b 1 "$b" "SELECT $v->>'revision'"
+check parent_calendar_scope "$h1|$p1|$plan" "$a" "SELECT $v->>'household', $v->>'child', $v->>'plan'"
 check parent_other_household_hidden "" "$c" "SELECT $v"
 check parent_unknown_hidden "" "$a" "SELECT family.parenting_view('$h1','$r1',$f,$l)"
 denied parent_private_table "$a" 'SELECT * FROM family.parenting_plans' 42501

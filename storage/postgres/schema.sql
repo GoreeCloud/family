@@ -822,7 +822,7 @@ BEGIN
  SELECT jsonb_build_object('sequence',q.sequence,'base_revision',q.base_revision,'state',q.state,'first_day',q.first_day,'last_day',q.last_day,'slot',q.slot,
  'proposer',CASE WHEN q.proposer=p.parent_a THEN 'A' ELSE 'B' END) INTO latest
  FROM family.parenting_proposals q WHERE q.household_id=h AND q.plan_id=pid ORDER BY q.sequence DESC LIMIT 1;
- RETURN jsonb_build_object('revision',p.revision,'days',days,'latest',latest);
+ RETURN jsonb_build_object('household',p.household_id,'child',p.child,'plan',p.id,'revision',p.revision,'days',days,'latest',latest);
 END;
 $$;
 REVOKE ALL ON FUNCTION family.parenting_propose(uuid,uuid,bigint,date,date,text),family.parenting_resolve(uuid,uuid,bigint,bigint,text),family.parenting_view(uuid,uuid,date,date) FROM PUBLIC;

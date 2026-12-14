@@ -8,6 +8,7 @@ pub mod inbox;
 pub mod invitations;
 pub mod parenting_plan;
 pub mod parenting_schedule;
+pub mod parenting_storage;
 pub mod repository;
 pub mod request_lifecycle;
 pub mod storage_bridge;
