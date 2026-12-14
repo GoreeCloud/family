@@ -5,11 +5,11 @@ use crate::parenting_schedule::{
     CareSlot, CivilDay, ParentingSchedule, ProjectedDay, ScheduleError, ScheduleException,
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct PlanScope {
-    pub household: u64,
-    pub child: u64,
-    pub plan: u64,
+    pub household: u128,
+    pub child: u128,
+    pub plan: u128,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
