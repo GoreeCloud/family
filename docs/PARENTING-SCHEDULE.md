@@ -19,4 +19,12 @@ Twelve synthetic tests cover Gregorian date boundaries and round trips, alternat
 
 Qualify the shared child scope and plan revision/approval contract before persistence or a real UI. Add actual transport and native/web views only through authorized API projections; use synthetic fixtures until protected storage, identity, sync, consent and recovery qualify.
 
-Internal document revision: rev.1. External document version: 1.0.0. Last edited: 2026-12-14T18:27:51+00:00.
+## Revision-bound change proposals (synthetic)
+
+A separate in-memory plan wraps the existing validated schedule, starts at revision 1, and binds every projection and proposal reference to a nonzero household/child/plan fixture identifier. This is a single-child, single-household model; the identifiers are not verified membership and do not establish cross-household access. Neutral A/B slots are trusted fixture inputs, not authenticated actors. A future adapter must verify identity, role mapping, current permissions, scope and authoritative time before invoking any operation; no network exposure or alternate authorization system is admitted.
+
+Either slot can propose one additive nonoverlapping exception strictly after the current civil day. The proposed schedule is validated before storing it, but pending proposals do not affect agreed projections. Only the other slot can accept or decline, only the proposer can withdraw, and either slot can explicitly expire a proposal on or after the first affected day. Acceptance alone increments the agreed revision. Terminal actions retain one latest receipt; references include a never-reused in-memory sequence and base revision. Stale references and cross-scope tokens fail. Projection requires the current revision but cannot revoke previously delivered copies. No implicit approval, rebasing, retrospective changes or overwrite. Matching requests advance the trusted date watermark even on rejection, preventing backdated acceptance after a late attempt. Date watermark is not a durable trusted clock. Scope/sequence uniqueness across instances, persistence, transactional concurrent access, authenticated consent/revocation, durable receipts, restore epochs, competing proposals, revision history, timed exchanges and client delivery remain separate gates.
+
+Twenty additional synthetic tests exercise agreement, both actor slots, isolation of pending changes, decline/withdraw, expiry and observed-date rollback, stale/cross-scope references, invalid exceptions, replay, and exhaustion. Existing test and CI requirements remain in force.
+
+Internal document revision: rev.2. External document version: 1.0.0. Last edited: 2026-12-14T21:16:07+00:00.

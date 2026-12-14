@@ -6,6 +6,7 @@ pub mod collaboration;
 pub mod emergency;
 pub mod inbox;
 pub mod invitations;
+pub mod parenting_plan;
 pub mod parenting_schedule;
 pub mod repository;
 pub mod request_lifecycle;

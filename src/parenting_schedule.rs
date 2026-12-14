@@ -131,6 +131,15 @@ impl ParentingSchedule {
         })
     }
 
+    pub(crate) fn with_exception(
+        &self,
+        exception: ScheduleException,
+    ) -> Result<Self, ScheduleError> {
+        let mut exceptions = self.exceptions.clone();
+        exceptions.push(exception);
+        Self::new(self.anchor, self.pattern.clone(), exceptions)
+    }
+
     pub fn assignment(&self, day: CivilDay) -> Result<(CareSlot, bool), ScheduleError> {
         if day < self.anchor {
             return Err(ScheduleError::OutsidePlan);
