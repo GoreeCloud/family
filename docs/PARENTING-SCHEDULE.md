@@ -37,4 +37,8 @@ The repository derives A/B actor slots from immutable account bindings, checks a
 
 The existing PostgreSQL fixture now implements private parenting plans and durable request records using household locks, current direct grants and fixture login identities. See [the SQL contract](../storage/postgres/README.md) for the precise boundary and evidence. SQL adds conservative permanent cancellation of affected pending requests when direct grants are changed or deleted. The stored accepted exceptions and agreed revisions survive a same-cluster logical restore. Compatibility checks passed on PostgreSQL 16.16; the PostgreSQL 18.7 target remains unqualified at this revision. No live driver or application API is connected. Full parity, authoritative time, cross-household consent, durable authority epochs and production recovery remain open.
 
-Internal document revision: rev.4. External document version: 1.0.0. Last edited: 2026-12-14T21:26:29+00:00.
+## SQL projection and receipt reconciliation
+
+The SQL fixture adds preceding-day assignment-change markers and scoped read-only terminal receipt retrieval. Historical receipt lookup does not replay writes; the caller must know the request sequence. Unauthorized, pending and missing receipts remain unavailable. See the SQL contract for its 296-check PostgreSQL 16.16 compatibility evidence and limitations. PostgreSQL 18.7 target verification is still blocked. No physical handoff evidence, live driver or production transport is implied.
+
+Internal document revision: rev.5. External document version: 1.0.0. Last edited: 2026-12-14T21:31:35+00:00.

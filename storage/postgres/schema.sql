@@ -796,18 +796,29 @@ DECLARE p family.parenting_plans%ROWTYPE; t timestamptz; days jsonb; latest json
 BEGIN
  IF current_setting('transaction_isolation')<>'read committed' OR request_first IS NULL OR request_last IS NULL
  OR NOT isfinite(request_first) OR NOT isfinite(request_last) OR request_first<DATE '0001-01-01'
- OR request_last>DATE '9999-12-31' OR request_last-request_first NOT BETWEEN 0 AND 365 THEN RETURN NULL; END IF;
+ OR request_first>DATE '9999-12-31' OR request_last<DATE '0001-01-01'
+ OR request_last>DATE '9999-12-31' THEN RETURN NULL; END IF;
+ IF request_last-request_first NOT BETWEEN 0 AND 365 THEN RETURN NULL; END IF;
  IF NOT EXISTS(SELECT 1 FROM family.memberships m WHERE m.household_id=h AND m.login=session_user) THEN RETURN NULL; END IF;
  PERFORM 1 FROM family.households WHERE id=h FOR SHARE;
  SELECT * INTO p FROM family.parenting_plans WHERE household_id=h AND id=pid;
  t:=clock_timestamp();
  IF NOT FOUND OR session_user NOT IN(p.parent_a,p.parent_b)
  OR NOT family.parenting_direct(h,p.child,session_user,false,t) OR request_first<p.anchor THEN RETURN NULL; END IF;
- SELECT jsonb_agg(jsonb_build_object('day',request_first+n,'slot',coalesce(q.slot,substr(p.pattern,mod(request_first+n-p.anchor,length(p.pattern))+1,1)),
- 'exception',q.sequence IS NOT NULL) ORDER BY n) INTO days
- FROM generate_series(0,request_last-request_first) n
- LEFT JOIN family.parenting_proposals q ON q.household_id=h AND q.plan_id=pid AND q.state='accepted'
- AND request_first+n BETWEEN q.first_day AND q.last_day;
+ -- Include the preceding day only when it exists in the agreed plan.
+ -- Compute change markers before removing it from the requested window.
+ WITH assignments AS (
+  SELECT n,request_first+n AS day,
+   coalesce(q.slot,substr(p.pattern,mod(request_first+n-p.anchor,length(p.pattern))+1,1)) AS care_slot,
+   q.sequence IS NOT NULL AS is_exception
+  FROM generate_series(CASE WHEN request_first>p.anchor THEN -1 ELSE 0 END,request_last-request_first) n
+  LEFT JOIN family.parenting_proposals q ON q.household_id=h AND q.plan_id=pid AND q.state='accepted'
+   AND request_first+n BETWEEN q.first_day AND q.last_day
+ ), marked AS (
+  SELECT *,coalesce(care_slot<>lag(care_slot) OVER(ORDER BY n),false) AS assignment_changed FROM assignments
+ )
+ SELECT jsonb_agg(jsonb_build_object('day',day,'slot',care_slot,'exception',is_exception,
+ 'assignment_changed',assignment_changed) ORDER BY n) INTO days FROM marked WHERE n>=0;
  SELECT jsonb_build_object('sequence',q.sequence,'base_revision',q.base_revision,'state',q.state,'first_day',q.first_day,'last_day',q.last_day,'slot',q.slot,
  'proposer',CASE WHEN q.proposer=p.parent_a THEN 'A' ELSE 'B' END) INTO latest
  FROM family.parenting_proposals q WHERE q.household_id=h AND q.plan_id=pid ORDER BY q.sequence DESC LIMIT 1;
@@ -816,5 +827,29 @@ END;
 $$;
 REVOKE ALL ON FUNCTION family.parenting_propose(uuid,uuid,bigint,date,date,text),family.parenting_resolve(uuid,uuid,bigint,bigint,text),family.parenting_view(uuid,uuid,date,date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION family.parenting_propose(uuid,uuid,bigint,date,date,text),family.parenting_resolve(uuid,uuid,bigint,bigint,text),family.parenting_view(uuid,uuid,date,date)
+ TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
+-- Terminal receipt lookup for uncertain writes; does not replay a mutation.
+CREATE FUNCTION family.parenting_receipt(h uuid,pid uuid,seq bigint)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+DECLARE p family.parenting_plans%ROWTYPE; t timestamptz; result jsonb;
+BEGIN
+ IF current_setting('transaction_isolation')<>'read committed' OR seq IS NULL OR seq NOT BETWEEN 1 AND 256 THEN RETURN NULL; END IF;
+ IF NOT EXISTS(SELECT 1 FROM family.memberships m WHERE m.household_id=h AND m.login=session_user) THEN RETURN NULL; END IF;
+ PERFORM 1 FROM family.households WHERE id=h FOR SHARE;
+ SELECT * INTO p FROM family.parenting_plans WHERE household_id=h AND id=pid;
+ t:=clock_timestamp();
+ IF NOT FOUND OR session_user NOT IN(p.parent_a,p.parent_b)
+ OR NOT family.parenting_direct(h,p.child,session_user,false,t) THEN RETURN NULL; END IF;
+ SELECT jsonb_build_object('household',h,'child',p.child,'plan',pid,'sequence',q.sequence,
+ 'base_revision',q.base_revision,'agreed_revision',q.base_revision+CASE WHEN q.state='accepted' THEN 1 ELSE 0 END,
+ 'state',q.state,'proposer',CASE WHEN q.proposer=p.parent_a THEN 'A' ELSE 'B' END,
+ 'resolver',CASE WHEN q.resolver=p.parent_a THEN 'A' WHEN q.resolver=p.parent_b THEN 'B' ELSE NULL END,
+ 'resolved_at',q.resolved_at) INTO result
+ FROM family.parenting_proposals q WHERE q.household_id=h AND q.plan_id=pid AND q.sequence=seq AND q.state<>'pending';
+ RETURN result;
+END;
+$$;
+REVOKE ALL ON FUNCTION family.parenting_receipt(uuid,uuid,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION family.parenting_receipt(uuid,uuid,bigint)
  TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
 COMMIT;
