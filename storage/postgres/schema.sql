@@ -669,4 +669,152 @@ $$;
 REVOKE ALL ON FUNCTION family.patch_record(uuid,uuid,bigint,boolean,text,boolean,timestamptz),family.change_history(uuid,uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION family.patch_record(uuid,uuid,bigint,boolean,text,boolean,timestamptz),family.change_history(uuid,uuid)
  TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
+-- Parenting persistence fixture only. UTC civil days are not timed exchanges.
+CREATE TABLE family.parenting_plans(
+ household_id uuid NOT NULL, id uuid NOT NULL, child uuid NOT NULL,
+ parent_a name NOT NULL REFERENCES family.sharing_accounts(login),
+ parent_b name NOT NULL REFERENCES family.sharing_accounts(login),
+ anchor date NOT NULL CHECK(anchor BETWEEN DATE '0001-01-01' AND DATE '9999-12-31'),
+ pattern text NOT NULL CHECK(pattern ~ '^[AB]{1,56}$'),
+ revision bigint NOT NULL DEFAULT 1 CHECK(revision BETWEEN 1 AND 129),
+ sequence bigint NOT NULL DEFAULT 0 CHECK(sequence BETWEEN 0 AND 256),
+ PRIMARY KEY(household_id,id), UNIQUE(household_id,child),
+ FOREIGN KEY(household_id,child) REFERENCES family.profiles(household_id,id),
+ CHECK(id<>'00000000-0000-0000-0000-000000000000' AND parent_a<>parent_b)
+);
+CREATE TABLE family.parenting_proposals(
+ household_id uuid NOT NULL, plan_id uuid NOT NULL, sequence bigint NOT NULL CHECK(sequence BETWEEN 1 AND 256),
+ base_revision bigint NOT NULL CHECK(base_revision BETWEEN 1 AND 129),
+ proposer name NOT NULL REFERENCES family.sharing_accounts(login),
+ first_day date NOT NULL, last_day date NOT NULL,
+ slot text NOT NULL CHECK(slot IN ('A','B')),
+ state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','accepted','declined','withdrawn','expired','cancelled')),
+ opened_at timestamptz NOT NULL, resolved_at timestamptz, resolver name REFERENCES family.sharing_accounts(login),
+ PRIMARY KEY(household_id,plan_id,sequence),
+ FOREIGN KEY(household_id,plan_id) REFERENCES family.parenting_plans(household_id,id),
+ CHECK(first_day BETWEEN DATE '0001-01-01' AND DATE '9999-12-31' AND last_day BETWEEN first_day AND DATE '9999-12-31'),
+ CHECK((state='pending' AND resolved_at IS NULL AND resolver IS NULL)
+ OR (state='cancelled' AND resolved_at IS NOT NULL AND resolver IS NULL)
+ OR (state IN ('accepted','declined','withdrawn','expired') AND resolved_at IS NOT NULL AND resolver IS NOT NULL)),
+ CHECK(resolved_at IS NULL OR resolved_at>=opened_at)
+);
+CREATE UNIQUE INDEX parenting_one_pending ON family.parenting_proposals(household_id,plan_id) WHERE state='pending';
+ALTER TABLE family.parenting_plans ENABLE ROW LEVEL SECURITY;
+ALTER TABLE family.parenting_proposals ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON family.parenting_plans,family.parenting_proposals FROM PUBLIC;
+CREATE TRIGGER parenting_plan_lock BEFORE INSERT OR UPDATE OR DELETE ON family.parenting_plans FOR EACH ROW EXECUTE FUNCTION family.lock_household_change();
+CREATE TRIGGER parenting_proposal_lock BEFORE INSERT OR UPDATE OR DELETE ON family.parenting_proposals FOR EACH ROW EXECUTE FUNCTION family.lock_household_change();
+
+-- Private direct-grant check, excluding passes and household wildcards.
+CREATE FUNCTION family.parenting_direct(h uuid,c uuid,who name,edit boolean,t timestamptz)
+RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
+ SELECT EXISTS(SELECT 1 FROM family.memberships m JOIN family.sharing_accounts a USING(login)
+ WHERE m.household_id=h AND m.login=who AND a.active)
+ AND EXISTS(SELECT 1 FROM family.profiles p WHERE p.household_id=h AND p.id=c)
+ AND NOT EXISTS(SELECT 1 FROM (VALUES('read'),('write')) req(action)
+ WHERE (req.action='read' OR edit) AND NOT EXISTS(SELECT 1 FROM family.grants g
+ WHERE g.household_id=h AND g.scope_id=c AND g.login=who AND g.class='schedule'
+ AND g.action=req.action AND NOT g.revoked AND g.starts_at<=t AND t<g.expires_at));
+$$;
+CREATE FUNCTION family.parenting_can_edit(p family.parenting_plans,t timestamptz)
+RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
+ SELECT session_user IN (p.parent_a,p.parent_b) AND family.sharing_fresh(p.household_id,t)
+ AND family.parenting_direct(p.household_id,p.child,p.parent_a,true,t)
+ AND family.parenting_direct(p.household_id,p.child,p.parent_b,true,t);
+$$;
+REVOKE ALL ON FUNCTION family.parenting_direct(uuid,uuid,name,boolean,timestamptz),family.parenting_can_edit(family.parenting_plans,timestamptz) FROM PUBLIC;
+
+-- Trusted authority changes permanently cancel affected pending requests.
+-- Regrant does not revive them. Reads and agreed history stay independently scoped.
+CREATE FUNCTION family.parenting_cancel_on_grant_change()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+BEGIN
+ IF OLD.class='schedule' AND OLD.action IN ('read','write') THEN
+  UPDATE family.parenting_proposals q SET state='cancelled',resolved_at=greatest(clock_timestamp(),q.opened_at)
+  FROM family.parenting_plans p WHERE q.household_id=p.household_id AND q.plan_id=p.id AND q.state='pending'
+  AND p.household_id=OLD.household_id AND p.child=OLD.scope_id AND OLD.login IN(p.parent_a,p.parent_b);
+ END IF;
+ RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION family.parenting_cancel_on_grant_change() FROM PUBLIC;
+CREATE TRIGGER parenting_cancel_grant AFTER UPDATE OR DELETE ON family.grants FOR EACH ROW EXECUTE FUNCTION family.parenting_cancel_on_grant_change();
+
+-- A single household exclusive lock serializes proposal decisions and grant changes.
+-- Trusted fixture enrollment is a private table insert, not a runtime API.
+CREATE FUNCTION family.parenting_propose(h uuid,pid uuid,expected bigint,request_first date,request_last date,request_slot text)
+RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+DECLARE p family.parenting_plans%ROWTYPE; t timestamptz; today date;
+BEGIN
+ IF current_setting('transaction_isolation')<>'read committed' OR expected IS NULL OR request_first IS NULL OR request_last IS NULL OR request_slot IS NULL
+ OR request_slot NOT IN ('A','B') OR NOT isfinite(request_first) OR NOT isfinite(request_last) OR request_last<request_first OR request_last>DATE '9999-12-31' THEN RETURN NULL; END IF;
+ IF NOT EXISTS(SELECT 1 FROM family.memberships m WHERE m.household_id=h AND m.login=session_user) THEN RETURN NULL; END IF;
+ PERFORM 1 FROM family.households WHERE id=h FOR UPDATE;
+ SELECT * INTO p FROM family.parenting_plans WHERE household_id=h AND id=pid;
+ t:=clock_timestamp(); today:=(t AT TIME ZONE 'UTC')::date;
+ IF NOT FOUND OR NOT family.parenting_can_edit(p,t) OR p.revision<>expected OR p.sequence>=256 OR p.revision>=129
+ OR request_first<=today OR request_first<p.anchor THEN RETURN NULL; END IF;
+ IF EXISTS(SELECT 1 FROM family.parenting_proposals q WHERE q.household_id=h AND q.plan_id=pid
+ AND (q.state='pending' OR (q.state='accepted' AND q.first_day<=request_last AND q.last_day>=request_first))) THEN RETURN NULL; END IF;
+ UPDATE family.parenting_plans SET sequence=p.sequence+1 WHERE household_id=h AND id=pid;
+ INSERT INTO family.parenting_proposals(household_id,plan_id,sequence,base_revision,proposer,first_day,last_day,slot,opened_at)
+ VALUES(h,pid,p.sequence+1,p.revision,session_user,request_first,request_last,request_slot,t);
+ RETURN p.sequence+1;
+END;
+$$;
+CREATE FUNCTION family.parenting_resolve(h uuid,pid uuid,expected bigint,seq bigint,decision text)
+RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+DECLARE p family.parenting_plans%ROWTYPE; q family.parenting_proposals%ROWTYPE; t timestamptz; today date;
+BEGIN
+ IF current_setting('transaction_isolation')<>'read committed' OR expected IS NULL OR seq IS NULL OR decision IS NULL
+ OR decision NOT IN ('accepted','declined','withdrawn','expired') THEN RETURN NULL; END IF;
+ IF NOT EXISTS(SELECT 1 FROM family.memberships m WHERE m.household_id=h AND m.login=session_user) THEN RETURN NULL; END IF;
+ PERFORM 1 FROM family.households WHERE id=h FOR UPDATE;
+ SELECT * INTO p FROM family.parenting_plans WHERE household_id=h AND id=pid;
+ t:=clock_timestamp(); today:=(t AT TIME ZONE 'UTC')::date;
+ IF NOT FOUND OR NOT family.parenting_can_edit(p,t) OR p.revision<>expected THEN RETURN NULL; END IF;
+ SELECT * INTO q FROM family.parenting_proposals WHERE household_id=h AND plan_id=pid AND sequence=seq AND state='pending';
+ IF NOT FOUND OR q.base_revision<>expected OR t<q.opened_at
+ OR (decision='expired' AND today<q.first_day)
+ OR (decision<>'expired' AND today>=q.first_day)
+ OR (decision IN ('accepted','declined') AND q.proposer=session_user)
+ OR (decision='withdrawn' AND q.proposer<>session_user) THEN RETURN NULL; END IF;
+ UPDATE family.parenting_proposals SET state=decision,resolved_at=t,resolver=session_user
+ WHERE household_id=h AND plan_id=pid AND sequence=seq;
+ IF decision='accepted' THEN
+  UPDATE family.parenting_plans SET revision=p.revision+1 WHERE household_id=h AND id=pid;
+  RETURN p.revision+1;
+ END IF;
+ RETURN p.revision;
+END;
+$$;
+
+-- Bounded calendar projection and latest receipt in one authorized statement.
+CREATE FUNCTION family.parenting_view(h uuid,pid uuid,request_first date,request_last date)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+DECLARE p family.parenting_plans%ROWTYPE; t timestamptz; days jsonb; latest jsonb;
+BEGIN
+ IF current_setting('transaction_isolation')<>'read committed' OR request_first IS NULL OR request_last IS NULL
+ OR NOT isfinite(request_first) OR NOT isfinite(request_last) OR request_first<DATE '0001-01-01'
+ OR request_last>DATE '9999-12-31' OR request_last-request_first NOT BETWEEN 0 AND 365 THEN RETURN NULL; END IF;
+ IF NOT EXISTS(SELECT 1 FROM family.memberships m WHERE m.household_id=h AND m.login=session_user) THEN RETURN NULL; END IF;
+ PERFORM 1 FROM family.households WHERE id=h FOR SHARE;
+ SELECT * INTO p FROM family.parenting_plans WHERE household_id=h AND id=pid;
+ t:=clock_timestamp();
+ IF NOT FOUND OR session_user NOT IN(p.parent_a,p.parent_b)
+ OR NOT family.parenting_direct(h,p.child,session_user,false,t) OR request_first<p.anchor THEN RETURN NULL; END IF;
+ SELECT jsonb_agg(jsonb_build_object('day',request_first+n,'slot',coalesce(q.slot,substr(p.pattern,mod(request_first+n-p.anchor,length(p.pattern))+1,1)),
+ 'exception',q.sequence IS NOT NULL) ORDER BY n) INTO days
+ FROM generate_series(0,request_last-request_first) n
+ LEFT JOIN family.parenting_proposals q ON q.household_id=h AND q.plan_id=pid AND q.state='accepted'
+ AND request_first+n BETWEEN q.first_day AND q.last_day;
+ SELECT jsonb_build_object('sequence',q.sequence,'base_revision',q.base_revision,'state',q.state,'first_day',q.first_day,'last_day',q.last_day,'slot',q.slot,
+ 'proposer',CASE WHEN q.proposer=p.parent_a THEN 'A' ELSE 'B' END) INTO latest
+ FROM family.parenting_proposals q WHERE q.household_id=h AND q.plan_id=pid ORDER BY q.sequence DESC LIMIT 1;
+ RETURN jsonb_build_object('revision',p.revision,'days',days,'latest',latest);
+END;
+$$;
+REVOKE ALL ON FUNCTION family.parenting_propose(uuid,uuid,bigint,date,date,text),family.parenting_resolve(uuid,uuid,bigint,bigint,text),family.parenting_view(uuid,uuid,date,date) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION family.parenting_propose(uuid,uuid,bigint,date,date,text),family.parenting_resolve(uuid,uuid,bigint,bigint,text),family.parenting_view(uuid,uuid,date,date)
+ TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
 COMMIT;

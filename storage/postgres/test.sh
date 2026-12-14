@@ -401,4 +401,68 @@ sleep 7
 check access_expired_state expired "$b" "SELECT family.pass_status('$h1','$pass7')->>'state'"
 check access_expired_denied 0 "$b" "SELECT count(*) FROM family.records WHERE id='$r2'"
 
+# Parenting plan persistence: use the existing restored disposable DB.
+# Re-enroll synthetic direct grants only after prior withdrawal checks finish.
+plan=00000000-0000-0000-0000-000000000201
+sql "$admin" -c "INSERT INTO family.grants(household_id,login,scope_id,class,action,starts_at,expires_at) SELECT '$h1','$b','$p1','schedule',x,'2000-01-01 UTC','2100-01-01 UTC' FROM unnest(ARRAY['read','write']) x; UPDATE family.sharing_step_up SET verified_at=clock_timestamp(); INSERT INTO family.parenting_plans(household_id,id,child,parent_a,parent_b,anchor,pattern) VALUES('$h1','$plan','$p1','$a','$b',(clock_timestamp() AT TIME ZONE 'UTC')::date,'A')"
+day0="$(sql "$admin" -c "SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date")"
+f="('$day0'::date+5)"
+l="('$day0'::date+6)"
+v="family.parenting_view('$h1','$plan',$f,$l)"
+check parent_read_a A "$a" "SELECT $v #>>'{days,0,slot}'"
+check parent_read_b 1 "$b" "SELECT $v->>'revision'"
+check parent_other_household_hidden "" "$c" "SELECT $v"
+check parent_unknown_hidden "" "$a" "SELECT family.parenting_view('$h1','$r1',$f,$l)"
+denied parent_private_table "$a" 'SELECT * FROM family.parenting_plans' 42501
+denied parent_private_proposals "$b" 'SELECT * FROM family.parenting_proposals' 42501
+denied parent_private_permission_helper "$a" "SELECT family.parenting_direct('$h1','$p1','$b',true,clock_timestamp())" 42501
+check parent_propose 1 "$a" "SELECT family.parenting_propose('$h1','$plan',1,$f,$l,'B')"
+check parent_pending_no_calendar_change A "$b" "SELECT $v #>>'{days,0,slot}'"
+check parent_pending_visible pending "$b" "SELECT $v #>>'{latest,state}'"
+check parent_no_self_accept "" "$a" "SELECT family.parenting_resolve('$h1','$plan',1,1,'accepted')"
+check parent_no_peer_withdraw "" "$b" "SELECT family.parenting_resolve('$h1','$plan',1,1,'withdrawn')"
+check parent_no_second_pending "" "$b" "SELECT family.parenting_propose('$h1','$plan',1,$f,$l,'B')"
+check parent_no_early_expiry "" "$b" "SELECT family.parenting_resolve('$h1','$plan',1,1,'expired')"
+# Distinct DB sessions using same authorized identity race; only one decision succeeds.
+sql "$b" -c "SELECT coalesce(family.parenting_resolve('$h1','$plan',1,1,'accepted'),0)" >"$work/a" &
+pid_a=$!
+sql "$b" -c "SELECT coalesce(family.parenting_resolve('$h1','$plan',1,1,'accepted'),0)" >"$work/b" &
+pid_b=$!
+wait "$pid_a"; wait "$pid_b"
+[[ "$(cat "$work/a" "$work/b" | sort -n | tr '\n' ' ')" == '0 2 ' ]] || { echo 'FAIL parent concurrent acceptance'; exit 1; }
+count=$((count+1)); echo 'PASS parent_concurrent_accept_once'
+check parent_agreed_revision 2 "$a" "SELECT $v->>'revision'"
+check parent_agreed_slot B "$b" "SELECT $v #>>'{days,0,slot}'"
+check parent_exception_marker true "$a" "SELECT $v #>>'{days,1,exception}'"
+check parent_accepted_receipt accepted "$b" "SELECT $v #>>'{latest,state}'"
+check parent_overlap_denied "" "$a" "SELECT family.parenting_propose('$h1','$plan',2,$f,$l,'A')"
+check parent_stale_propose "" "$a" "SELECT family.parenting_propose('$h1','$plan',1,'$day0'::date+8,'$day0'::date+9,'B')"
+check parent_past_denied "" "$a" "SELECT family.parenting_propose('$h1','$plan',2,'$day0'::date,'$day0'::date+1,'B')"
+check parent_large_projection_denied "" "$a" "SELECT family.parenting_view('$h1','$plan','$day0','$day0'::date+366)"
+check parent_second_proposal 2 "$b" "SELECT family.parenting_propose('$h1','$plan',2,'$day0'::date+8,'$day0'::date+9,'B')"
+check parent_decline 2 "$a" "SELECT family.parenting_resolve('$h1','$plan',2,2,'declined')"
+check parent_decline_receipt declined "$b" "SELECT $v #>>'{latest,state}'"
+check parent_third_proposal 3 "$a" "SELECT family.parenting_propose('$h1','$plan',2,'$day0'::date+8,'$day0'::date+9,'B')"
+sql "$admin" -c "UPDATE family.grants SET revoked=true WHERE household_id='$h1' AND login='$a' AND scope_id='$p1' AND class='schedule' AND action='write'"
+check parent_revocation_cancelled cancelled "$b" "SELECT $v #>>'{latest,state}'"
+check parent_peer_approval_frozen "" "$b" "SELECT family.parenting_resolve('$h1','$plan',2,3,'accepted')"
+sql "$admin" -c "UPDATE family.grants SET revoked=false WHERE household_id='$h1' AND login='$a' AND scope_id='$p1' AND class='schedule' AND action='write'"
+check parent_no_revival "" "$b" "SELECT family.parenting_resolve('$h1','$plan',2,3,'accepted')"
+check parent_new_proposal 4 "$a" "SELECT family.parenting_propose('$h1','$plan',2,'$day0'::date+8,'$day0'::date+9,'B')"
+check parent_withdraw 2 "$a" "SELECT family.parenting_resolve('$h1','$plan',2,4,'withdrawn')"
+check parent_withdraw_receipt withdrawn "$b" "SELECT $v #>>'{latest,state}'"
+sql "$admin" -c "UPDATE family.sharing_step_up SET verified_at=clock_timestamp()-interval '301 seconds' WHERE login='$a'"
+check parent_stale_stepup "" "$a" "SELECT family.parenting_propose('$h1','$plan',2,'$day0'::date+8,'$day0'::date+9,'B')"
+check parent_read_no_stepup 2 "$a" "SELECT $v->>'revision'"
+sql "$admin" -c "UPDATE family.sharing_step_up SET verified_at=clock_timestamp() WHERE login='$a'"
+check parent_repeatable_read_denied "" "$a" "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT $v; COMMIT"
+# A real logical dump/restore retains schedule and terminal receipts.
+docker exec "$cid" createdb -U postgres family_parenting_restore
+docker exec "$cid" pg_dump -U postgres "$db" | docker exec -i "$cid" psql -X -v ON_ERROR_STOP=1 -q -U postgres -d family_parenting_restore >/dev/null
+db=family_parenting_restore
+check parent_restored_revision 2 "$b" "SELECT $v->>'revision'"
+check parent_restored_slot B "$a" "SELECT $v #>>'{days,0,slot}'"
+check parent_restored_receipt withdrawn "$b" "SELECT $v #>>'{latest,state}'"
+check parent_restored_replay_denied "" "$b" "SELECT family.parenting_resolve('$h1','$plan',2,3,'accepted')"
+
 printf 'Verified %s PostgreSQL contract checks\n' "$count"
