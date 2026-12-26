@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en" data-gc-theme="light">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>GoreeCloud Family — fictional preview</title>
+<link rel="stylesheet" href="vendor/gc-ui/tokens.css"><link rel="stylesheet" href="family.css">
+<script src="model.js" defer></script><script src="app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+<aside class="rail" aria-label="Workspace">
+<div class="wordmark"><span class="mark" aria-hidden="true">F</span><div>Family<small>GoreeCloud</small></div></div>
+<nav aria-label="Main navigation" id="nav">
+<button data-view="home" aria-current="page"><span aria-hidden="true">⌂</span>Home</button>
+<button data-view="calendar"><span aria-hidden="true">▦</span>Calendar</button>
+<button data-view="children"><span aria-hidden="true">◎</span>Children</button>
+<button data-view="tasks"><span aria-hidden="true">✓</span>Tasks</button>
+<button data-view="more"><span aria-hidden="true">⋯</span>More</button>
+</nav>
+<div class="rail-foot">Private by design<br><small>Fictional preview only</small></div>
+</aside>
+<main id="main" tabindex="-1">
+<header class="top"><div><p class="eyebrow">YOUR FAMILY WORKSPACE</p><h1 id="heading">Family overview</h1></div><div class="top-actions"><button id="add-record" class="action">+ Practice record</button><button id="theme" class="quiet" aria-pressed="false">Dark mode</button></div></header>
+<p class="notice">Demo data only · Practice records use fixed fictional titles. Changes disappear on reload.</p>
+<section class="intro" aria-label="Family overview introduction"><div><p class="eyebrow">DEMO WEEK · DECEMBER 8–14, 2026</p><h2>Every important moment,<br>privately connected.</h2><p>One place to keep track of the little things and the big ones.</p></div><div class="orbit" aria-hidden="true"><span>F</span></div></section>
+<section class="filterbar" aria-label="Record filters"><div><span class="filter-label" id="scope-label">Viewing</span><div id="scope" role="group" aria-labelledby="scope-label"><button data-child="all" aria-pressed="true">Everyone</button><button data-child="a" aria-pressed="false">Child A</button><button data-child="b" aria-pressed="false">Child B</button></div></div><label class="search">Search fictional records<input type="search" id="search" maxlength="80" placeholder="Find a record"></label></section>
+<section id="calendar-strip" class="calendar-strip" aria-label="Weekly calendar" hidden>
+<div class="week-head"><button id="prev-week" class="quiet" aria-label="Previous week">‹</button><strong id="week-label"></strong><button id="next-week" class="quiet" aria-label="Next week">›</button></div>
+<div id="week-days" class="week-days" role="group" aria-label="Choose a day"></div><button id="all-week" class="quiet" aria-pressed="true">Entire week</button></section>
+<section id="briefing" class="briefing" aria-labelledby="briefing-title" hidden>
+<div class="briefing-head"><div><p class="eyebrow">DAILY FAMILY BRIEFING</p><h2 id="briefing-title">Your day</h2><p id="briefing-date" class="muted"></p></div>
+<div class="briefing-nav"><button id="briefing-prev" class="quiet" aria-label="Previous briefing day">‹</button><button id="briefing-next" class="quiet" aria-label="Next briefing day">›</button></div></div>
+<div id="briefing-groups"></div></section>
+<section id="timeline-controls" class="timeline-controls" aria-label="Life Timeline filters" hidden>
+<label>Record type<select id="timeline-kind"><option value="all">All types</option></select></label>
+<label>Order<select id="timeline-order"><option value="newest">Newest dates first</option><option value="oldest">Oldest dates first</option></select></label>
+</section>
+<section id="emergency-section" class="emergency-section" aria-labelledby="emergency-heading" hidden>
+<p class="eyebrow">SELECTIVE DISCLOSURE</p><h2 id="emergency-heading">Emergency Information Card</h2>
+<p class="muted">Fictional preview only. Not valid for emergency or medical use. Choose one child and explicitly select the fields to show.</p>
+<fieldset id="card-fields"><legend>Fields to include</legend><div id="card-options"></div></fieldset>
+<p id="card-scope" class="muted" role="status"></p>
+<div class="card-actions"><button id="card-reveal" class="action" type="button" disabled>Preview selected fields</button><button id="card-clear" class="quiet" type="button">Clear selection</button></div>
+<div id="card-output" class="card-output" aria-live="polite" hidden></div>
+<p class="muted">Preview clears after 60 seconds, on field or child changes, navigation, or when the page is hidden. No printing, sharing, downloading, authentication or real medical data in this prototype.</p>
+</section>
+<section id="document-inbox" class="emergency-section" aria-labelledby="inbox-heading" hidden>
+<p class="eyebrow">REVIEW BEFORE IMPORT</p><h2 id="inbox-heading">Document inbox</h2>
+<p class="muted">Predefined fictional sources only. Nothing is uploaded or extracted. Inspect each suggestion and explicitly accept or reject it.</p>
+<div id="inbox-items"></div></section>
+<div class="workspace">
+<section class="content" aria-labelledby="section-title"><div class="section-head"><div><p class="eyebrow" id="section-kicker">YOUR WEEK AT A GLANCE</p><h2 id="section-title">Upcoming</h2></div><span id="count" class="muted" role="status" aria-live="polite"></span></div>
+<div id="records"></div><div id="extras" hidden></div></section>
+<aside class="inspector" aria-labelledby="detail-title"><p class="eyebrow">RECORD INSPECTOR</p><h2 id="detail-title">Details</h2><div id="detail"><p class="muted">Choose a record to see its context and related records.</p></div></aside>
+</div>
+<footer>Fictional prototype · No account, storage, health records or network requests.</footer>
+<dialog id="record-dialog" aria-labelledby="dialog-title">
+<form id="record-form" method="dialog">
+<h2 id="dialog-title">Practice record</h2><p class="muted">Fixed fictional titles only. No personal information.</p>
+<div id="create-fields"><label>Record type<select id="form-kind"></select></label><label>Fictional title<select id="form-title"></select></label><label>Child scope<select id="form-scope"><option value="a">Child A</option><option value="b">Child B</option><option value="both">Both children</option></select></label></div>
+<label>Demo date<input id="form-day" type="date" min="2026-01-01" max="2027-12-31" required></label><label>Time (optional)<input id="form-time" type="time"></label>
+<p id="form-error" role="alert"></p><div class="dialog-actions"><button type="button" id="cancel-record" class="quiet">Cancel</button><button type="submit" class="action" id="save-record">Save practice record</button></div>
+</form></dialog>
+<p id="feedback" class="sr-only" role="status" aria-live="polite"></p></main></div>
+</body></html>

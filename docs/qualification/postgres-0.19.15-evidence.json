@@ -1,0 +1,1485 @@
+{
+  "status": "not-admitted",
+  "observed_date": "2026-12-08",
+  "candidate_lock_sha256": "dd7c0db508f1b16804450f6ce1a9af11685c4831b0c89432c2e51f07f06b50b6",
+  "candidate": "postgres 0.19.15 default-features=false",
+  "registry": "https://index.crates.io/",
+  "packages": [
+    {
+      "name": "async-trait",
+      "version": "0.1.92",
+      "sha256": "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "base64",
+      "version": "0.23.1",
+      "sha256": "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "bitflags",
+      "version": "2.13.2",
+      "sha256": "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "block-buffer",
+      "version": "0.12.2",
+      "sha256": "b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "bumpalo",
+      "version": "3.20.4",
+      "sha256": "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "byteorder",
+      "version": "1.5.1",
+      "sha256": "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "bytes",
+      "version": "1.12.2",
+      "sha256": "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "cfg-if",
+      "version": "1.0.5",
+      "sha256": "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "chacha20",
+      "version": "0.10.2",
+      "sha256": "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "cmov",
+      "version": "0.5.4",
+      "sha256": "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "const-oid",
+      "version": "0.10.3",
+      "sha256": "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "cpufeatures",
+      "version": "0.3.1",
+      "sha256": "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "crypto-common",
+      "version": "0.2.2",
+      "sha256": "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "ctutils",
+      "version": "0.4.9",
+      "sha256": "46e5308b8efe0682b61acf9a49226e64aadfad52dfe9d6e21566550b0bc3ae13",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "digest",
+      "version": "0.11.3",
+      "sha256": "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "fallible-iterator",
+      "version": "0.2.0",
+      "sha256": "4443176a9f2c162692bd3d352d745ef9413eec5782a80d8fd6f8a1ac692a07f7",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "futures-channel",
+      "version": "0.3.34",
+      "sha256": "b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "futures-core",
+      "version": "0.3.34",
+      "sha256": "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "futures-sink",
+      "version": "0.3.34",
+      "sha256": "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "futures-task",
+      "version": "0.3.34",
+      "sha256": "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "futures-util",
+      "version": "0.3.34",
+      "sha256": "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "getrandom",
+      "version": "0.4.4",
+      "sha256": "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "hmac",
+      "version": "0.13.0",
+      "sha256": "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "hybrid-array",
+      "version": "0.4.15",
+      "sha256": "27f864f10dfb56725ce5ce5472bc52252c8f93a4ab86327122cebf62c5f59a17",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "js-sys",
+      "version": "0.3.107",
+      "sha256": "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "libc",
+      "version": "0.2.191",
+      "sha256": "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "libredox",
+      "version": "0.1.25",
+      "sha256": "61ff90caf6077a803a240f62fdbe88645a890bbca49ef8174c3cb0404362171d",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "lock_api",
+      "version": "0.4.14",
+      "sha256": "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "log",
+      "version": "0.4.35",
+      "sha256": "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "md-5",
+      "version": "0.11.0",
+      "sha256": "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "memchr",
+      "version": "2.8.4",
+      "sha256": "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "mio",
+      "version": "1.2.5",
+      "sha256": "20521a903f02b0a573cd6840e9d0a5a0cc043d361fe924092cd70f8556cc9c4a",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "objc2-core-foundation",
+      "version": "0.3.2",
+      "sha256": "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "objc2-system-configuration",
+      "version": "0.3.2",
+      "sha256": "7216bd11cbda54ccabcab84d523dc93b858ec75ecfb3a7d89513fa22464da396",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "parking_lot",
+      "version": "0.12.5",
+      "sha256": "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "parking_lot_core",
+      "version": "0.9.12",
+      "sha256": "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "percent-encoding",
+      "version": "2.3.2",
+      "sha256": "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "phf",
+      "version": "0.13.1",
+      "sha256": "c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "phf_shared",
+      "version": "0.13.1",
+      "sha256": "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "pin-project-lite",
+      "version": "0.2.19",
+      "sha256": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "postgres",
+      "version": "0.19.15",
+      "sha256": "e1a55372887678206509240ec3c7dccea84d15752ed5a08a5c39ab7c73726def",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "postgres-protocol",
+      "version": "0.6.13",
+      "sha256": "66fa7b6325c7a79f4910bff926c57c858fd5fcd64ce0d8e8da19ab0719466ce0",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "postgres-types",
+      "version": "0.2.15",
+      "sha256": "3902ad2ac8331c9df9985aeeb2f8b194fbbdae9d9ad5f00c33e9cf6aa1536a08",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "proc-macro2",
+      "version": "1.0.107",
+      "sha256": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "quote",
+      "version": "1.0.47",
+      "sha256": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "r-efi",
+      "version": "7.2.0",
+      "sha256": "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "rand",
+      "version": "0.10.4",
+      "sha256": "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "rand_core",
+      "version": "0.10.1",
+      "sha256": "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "redox_syscall",
+      "version": "0.5.18",
+      "sha256": "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "rustversion",
+      "version": "1.0.23",
+      "sha256": "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "scopeguard",
+      "version": "1.2.0",
+      "sha256": "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "serde",
+      "version": "1.0.229",
+      "sha256": "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "serde_core",
+      "version": "1.0.229",
+      "sha256": "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "serde_derive",
+      "version": "1.0.229",
+      "sha256": "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "sha2",
+      "version": "0.11.3",
+      "sha256": "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "siphasher",
+      "version": "1.0.4",
+      "sha256": "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "slab",
+      "version": "0.4.12",
+      "sha256": "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "smallvec",
+      "version": "1.16.6",
+      "sha256": "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "socket2",
+      "version": "0.6.5",
+      "sha256": "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "stringprep",
+      "version": "0.1.5",
+      "sha256": "7b4df3d392d81bd458a8a621b8bffbd2302a12ffe288a9d931670948749463b1",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "syn",
+      "version": "3.0.10",
+      "sha256": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "tinyvec",
+      "version": "1.13.3",
+      "sha256": "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "tokio",
+      "version": "1.54.1",
+      "sha256": "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "tokio-postgres",
+      "version": "0.7.19",
+      "sha256": "fe2abe36f278f336bb3c4204c0e700afe15769872a68df39d4c1351e33a2cf69",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "tokio-util",
+      "version": "0.7.20",
+      "sha256": "e464cf451ba96ebfc6f9b6542f17ee8b8956e33f1e40d9690624e59d7a7f8a4b",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "typenum",
+      "version": "1.20.1",
+      "sha256": "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "unicode-bidi",
+      "version": "0.3.18",
+      "sha256": "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "unicode-ident",
+      "version": "1.0.27",
+      "sha256": "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "unicode-normalization",
+      "version": "0.1.26",
+      "sha256": "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "unicode-properties",
+      "version": "0.1.5",
+      "sha256": "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "wasi",
+      "version": "0.11.1+wasi-snapshot-preview1",
+      "sha256": "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "wasi",
+      "version": "0.14.7+wasi-0.2.4",
+      "sha256": "883478de20367e224c0090af9cf5f9fa85bed63a95c1abf3afc5c083ebc06e8c",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "wasip2",
+      "version": "1.0.4+wasi-0.2.12",
+      "sha256": "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "wasite",
+      "version": "1.0.2",
+      "sha256": "66fe902b4a6b8028a753d5424909b764ccf79b7a209eac9bf97e59cda9f71a42",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "wasm-bindgen",
+      "version": "0.2.130",
+      "sha256": "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "wasm-bindgen-macro",
+      "version": "0.2.130",
+      "sha256": "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "wasm-bindgen-macro-support",
+      "version": "0.2.130",
+      "sha256": "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "wasm-bindgen-shared",
+      "version": "0.2.130",
+      "sha256": "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "web-sys",
+      "version": "0.3.107",
+      "sha256": "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "whoami",
+      "version": "2.1.3",
+      "sha256": "626c4bac6755d76ffc12cb01b2eac751db1996b9e0041de9aa02c8c211ddc82c",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "windows-link",
+      "version": "0.2.1",
+      "sha256": "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "windows-sys",
+      "version": "0.61.2",
+      "sha256": "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc",
+      "registry_match_not_yanked": true
+    },
+    {
+      "name": "wit-bindgen",
+      "version": "0.57.1",
+      "sha256": "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e",
+      "registry_match_not_yanked": true
+    }
+  ],
+  "rustsec": {
+    "source": "https://github.com/RustSec/advisory-db",
+    "commit": "35cac1c5054654c38bccc4e77818412dd03f1f3d",
+    "archive_sha256": "36b092ba4ba3ab211c6a215ae259dd84d5441e041fe688c5c46e4f80184d1ad1",
+    "entries_inspected": 1609,
+    "matching_entries": [
+      {
+        "id": "RUSTSEC-2017-0004",
+        "package": "base64",
+        "locked": "0.23.1",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.5.2"
+        ],
+        "unaffected": []
+      },
+      {
+        "id": "RUSTSEC-2020-0006",
+        "package": "bumpalo",
+        "locked": "3.20.4",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 3.2.1"
+        ],
+        "unaffected": [
+          "< 3.0.0"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2022-0078",
+        "package": "bumpalo",
+        "locked": "3.20.4",
+        "withdrawn": "",
+        "informational": "unsound",
+        "patched": [
+          ">= 3.11.1"
+        ],
+        "unaffected": [
+          "< 1.1.0"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2026-0007",
+        "package": "bytes",
+        "locked": "1.12.2",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 1.11.1"
+        ],
+        "unaffected": [
+          "< 1.2.1"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2019-0029",
+        "package": "chacha20",
+        "locked": "0.10.2",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.2.3"
+        ],
+        "unaffected": []
+      },
+      {
+        "id": "RUSTSEC-2026-0003",
+        "package": "cmov",
+        "locked": "0.5.4",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.4.4"
+        ],
+        "unaffected": []
+      },
+      {
+        "id": "RUSTSEC-2026-0385",
+        "package": "ctutils",
+        "locked": "0.4.9",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.4.4"
+        ],
+        "unaffected": []
+      },
+      {
+        "id": "RUSTSEC-2020-0060",
+        "package": "futures-task",
+        "locked": "0.3.34",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.3.6"
+        ],
+        "unaffected": [
+          "<= 0.2.1"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2020-0061",
+        "package": "futures-task",
+        "locked": "0.3.34",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.3.5"
+        ],
+        "unaffected": []
+      },
+      {
+        "id": "RUSTSEC-2020-0059",
+        "package": "futures-util",
+        "locked": "0.3.34",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.3.7"
+        ],
+        "unaffected": [
+          "< 0.3.2"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2020-0062",
+        "package": "futures-util",
+        "locked": "0.3.34",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.3.2"
+        ],
+        "unaffected": [
+          "< 0.3.0"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2020-0070",
+        "package": "lock_api",
+        "locked": "0.4.14",
+        "withdrawn": "",
+        "informational": "unsound",
+        "patched": [
+          ">= 0.4.2"
+        ],
+        "unaffected": []
+      },
+      {
+        "id": "RUSTSEC-2020-0081",
+        "package": "mio",
+        "locked": "1.2.5",
+        "withdrawn": "",
+        "informational": "unsound",
+        "patched": [
+          ">= 0.7.6"
+        ],
+        "unaffected": [
+          "< 0.7.0"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2024-0019",
+        "package": "mio",
+        "locked": "1.2.5",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.8.11"
+        ],
+        "unaffected": [
+          "< 0.7.2"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2026-0179",
+        "package": "postgres-protocol",
+        "locked": "0.6.13",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.6.12"
+        ],
+        "unaffected": [
+          "< 0.3.0"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2026-0180",
+        "package": "postgres-protocol",
+        "locked": "0.6.13",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.6.12"
+        ],
+        "unaffected": []
+      },
+      {
+        "id": "RUSTSEC-2026-0097",
+        "package": "rand",
+        "locked": "0.10.4",
+        "withdrawn": "",
+        "informational": "unsound",
+        "patched": [
+          ">= 0.10.1",
+          "< 0.10.0, >= 0.9.3",
+          "< 0.9.0, >= 0.8.6"
+        ],
+        "unaffected": [
+          "< 0.7.0"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2019-0035",
+        "package": "rand_core",
+        "locked": "0.10.1",
+        "withdrawn": "",
+        "informational": "unsound",
+        "patched": [
+          "^ 0.3.1",
+          ">= 0.4.2"
+        ],
+        "unaffected": []
+      },
+      {
+        "id": "RUSTSEC-2021-0023",
+        "package": "rand_core",
+        "locked": "0.10.1",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.6.2"
+        ],
+        "unaffected": [
+          "< 0.6.0"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2021-0100",
+        "package": "sha2",
+        "locked": "0.11.3",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.9.8"
+        ],
+        "unaffected": [
+          "< 0.9.7"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2025-0047",
+        "package": "slab",
+        "locked": "0.4.12",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.4.11"
+        ],
+        "unaffected": [
+          "< 0.4.10"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2018-0003",
+        "package": "smallvec",
+        "locked": "1.16.6",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.6.3",
+          "^0.3.4",
+          "^0.4.5",
+          "^0.5.1"
+        ],
+        "unaffected": [
+          "< 0.3.2"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2018-0018",
+        "package": "smallvec",
+        "locked": "1.16.6",
+        "withdrawn": "",
+        "informational": "unsound",
+        "patched": [
+          ">= 0.6.13"
+        ],
+        "unaffected": []
+      },
+      {
+        "id": "RUSTSEC-2019-0009",
+        "package": "smallvec",
+        "locked": "1.16.6",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.6.10"
+        ],
+        "unaffected": [
+          "< 0.6.5"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2019-0012",
+        "package": "smallvec",
+        "locked": "1.16.6",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.6.10"
+        ],
+        "unaffected": [
+          "< 0.6.3"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2021-0003",
+        "package": "smallvec",
+        "locked": "1.16.6",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.6.14, < 1.0.0",
+          ">= 1.6.1"
+        ],
+        "unaffected": [
+          "< 0.6.3"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2020-0079",
+        "package": "socket2",
+        "locked": "0.6.5",
+        "withdrawn": "",
+        "informational": "unsound",
+        "patched": [
+          ">= 0.3.16"
+        ],
+        "unaffected": []
+      },
+      {
+        "id": "RUSTSEC-2026-0178",
+        "package": "tokio-postgres",
+        "locked": "0.7.19",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 0.7.18"
+        ],
+        "unaffected": [
+          "< 0.4.0"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2021-0072",
+        "package": "tokio",
+        "locked": "1.54.1",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 1.5.1, < 1.6.0",
+          ">= 1.6.3, < 1.7.0",
+          ">= 1.7.2, < 1.8.0",
+          ">= 1.8.1"
+        ],
+        "unaffected": [
+          "< 0.3.0"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2021-0124",
+        "package": "tokio",
+        "locked": "1.54.1",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 1.8.4, < 1.9.0",
+          ">= 1.13.1"
+        ],
+        "unaffected": [
+          "< 0.1.14"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2023-0001",
+        "package": "tokio",
+        "locked": "1.54.1",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 1.18.4, < 1.19.0",
+          ">= 1.20.3, < 1.21.0",
+          ">= 1.23.1"
+        ],
+        "unaffected": [
+          "< 1.7.0"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2023-0005",
+        "package": "tokio",
+        "locked": "1.54.1",
+        "withdrawn": "",
+        "informational": "unsound",
+        "patched": [
+          ">= 1.18.5, < 1.19.0",
+          ">= 1.20.4, < 1.21.0",
+          ">= 1.24.2"
+        ],
+        "unaffected": [
+          "< 0.2.0"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2025-0023",
+        "package": "tokio",
+        "locked": "1.54.1",
+        "withdrawn": "",
+        "informational": "unsound",
+        "patched": [
+          ">= 1.38.2, < 1.39.0",
+          ">= 1.42.1, < 1.43.0",
+          ">= 1.43.1, < 1.44.0",
+          ">= 1.44.2"
+        ],
+        "unaffected": [
+          "< 0.2.5"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2026-0384",
+        "package": "tokio",
+        "locked": "1.54.1",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 1.54.1"
+        ],
+        "unaffected": [
+          "< 1.54.0"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2026-0386",
+        "package": "tokio",
+        "locked": "1.54.1",
+        "withdrawn": "",
+        "informational": "unsound",
+        "patched": [
+          ">= 1.51.6, < 1.52.0",
+          ">= 1.53.3"
+        ],
+        "unaffected": [
+          "< 0.3.2"
+        ]
+      },
+      {
+        "id": "RUSTSEC-2024-0020",
+        "package": "whoami",
+        "locked": "2.1.3",
+        "withdrawn": "",
+        "informational": null,
+        "patched": [
+          ">= 1.5.0"
+        ],
+        "unaffected": [
+          "< 0.5.3"
+        ]
+      }
+    ],
+    "observed_simple_patched_range_matches": 36,
+    "duplicate_package_names_without_matching_advisory": [
+      "wasi"
+    ]
+  },
+  "linux_target": "x86_64-unknown-linux-gnu",
+  "linux_packages": [
+    {
+      "name": "async-trait",
+      "version": "0.1.92",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.71",
+      "build_script": false,
+      "proc_macro": true
+    },
+    {
+      "name": "base64",
+      "version": "0.23.1",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.71.0",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "block-buffer",
+      "version": "0.12.2",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "byteorder",
+      "version": "1.5.1",
+      "declared_license": "Unlicense OR MIT",
+      "declared_rust_version": "1.60",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "bytes",
+      "version": "1.12.2",
+      "declared_license": "MIT",
+      "declared_rust_version": "1.57",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "cfg-if",
+      "version": "1.0.5",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.32",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "chacha20",
+      "version": "0.10.2",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "cmov",
+      "version": "0.5.4",
+      "declared_license": "Apache-2.0 OR MIT",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "const-oid",
+      "version": "0.10.3",
+      "declared_license": "Apache-2.0 OR MIT",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "cpufeatures",
+      "version": "0.3.1",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "crypto-common",
+      "version": "0.2.2",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "ctutils",
+      "version": "0.4.9",
+      "declared_license": "Apache-2.0 OR MIT",
+      "declared_rust_version": "1.87",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "digest",
+      "version": "0.11.3",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "fallible-iterator",
+      "version": "0.2.0",
+      "declared_license": "MIT/Apache-2.0",
+      "declared_rust_version": null,
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "futures-channel",
+      "version": "0.3.34",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.71",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "futures-core",
+      "version": "0.3.34",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.36",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "futures-sink",
+      "version": "0.3.34",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.36",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "futures-task",
+      "version": "0.3.34",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.71",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "futures-util",
+      "version": "0.3.34",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.71",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "getrandom",
+      "version": "0.4.4",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.85",
+      "build_script": true,
+      "proc_macro": false
+    },
+    {
+      "name": "hmac",
+      "version": "0.13.0",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "hybrid-array",
+      "version": "0.4.15",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "libc",
+      "version": "0.2.191",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.65",
+      "build_script": true,
+      "proc_macro": false
+    },
+    {
+      "name": "lock_api",
+      "version": "0.4.14",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.71.0",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "log",
+      "version": "0.4.35",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.71.0",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "md-5",
+      "version": "0.11.0",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "memchr",
+      "version": "2.8.4",
+      "declared_license": "Unlicense OR MIT",
+      "declared_rust_version": "1.61",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "mio",
+      "version": "1.2.5",
+      "declared_license": "MIT",
+      "declared_rust_version": "1.71",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "parking_lot",
+      "version": "0.12.5",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.71",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "parking_lot_core",
+      "version": "0.9.12",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.71.0",
+      "build_script": true,
+      "proc_macro": false
+    },
+    {
+      "name": "percent-encoding",
+      "version": "2.3.2",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.51",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "phf",
+      "version": "0.13.1",
+      "declared_license": "MIT",
+      "declared_rust_version": "1.66",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "phf_shared",
+      "version": "0.13.1",
+      "declared_license": "MIT",
+      "declared_rust_version": "1.66",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "pin-project-lite",
+      "version": "0.2.19",
+      "declared_license": "Apache-2.0 OR MIT",
+      "declared_rust_version": "1.37",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "postgres",
+      "version": "0.19.15",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "postgres-protocol",
+      "version": "0.6.13",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "postgres-types",
+      "version": "0.2.15",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "proc-macro2",
+      "version": "1.0.107",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.71",
+      "build_script": true,
+      "proc_macro": false
+    },
+    {
+      "name": "quote",
+      "version": "1.0.47",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.71",
+      "build_script": true,
+      "proc_macro": false
+    },
+    {
+      "name": "rand",
+      "version": "0.10.4",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "rand_core",
+      "version": "0.10.1",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "scopeguard",
+      "version": "1.2.0",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": null,
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "serde",
+      "version": "1.0.229",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.56",
+      "build_script": true,
+      "proc_macro": false
+    },
+    {
+      "name": "serde_core",
+      "version": "1.0.229",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.56",
+      "build_script": true,
+      "proc_macro": false
+    },
+    {
+      "name": "sha2",
+      "version": "0.11.3",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.88",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "siphasher",
+      "version": "1.0.4",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": null,
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "slab",
+      "version": "0.4.12",
+      "declared_license": "MIT",
+      "declared_rust_version": "1.51",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "smallvec",
+      "version": "1.16.6",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": null,
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "socket2",
+      "version": "0.6.5",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.70",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "stringprep",
+      "version": "0.1.5",
+      "declared_license": "MIT/Apache-2.0",
+      "declared_rust_version": null,
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "syn",
+      "version": "3.0.10",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.71",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "tinyvec",
+      "version": "1.13.3",
+      "declared_license": "Zlib OR Apache-2.0 OR MIT",
+      "declared_rust_version": null,
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "tokio",
+      "version": "1.54.1",
+      "declared_license": "MIT",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "tokio-postgres",
+      "version": "0.7.19",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "tokio-util",
+      "version": "0.7.20",
+      "declared_license": "MIT",
+      "declared_rust_version": "1.85",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "typenum",
+      "version": "1.20.1",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.41.0",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "unicode-bidi",
+      "version": "0.3.18",
+      "declared_license": "MIT OR Apache-2.0",
+      "declared_rust_version": "1.47.0",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "unicode-ident",
+      "version": "1.0.27",
+      "declared_license": "(MIT OR Apache-2.0) AND Unicode-3.0",
+      "declared_rust_version": "1.71",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "unicode-normalization",
+      "version": "0.1.26",
+      "declared_license": "(MIT OR Apache-2.0) AND Unicode-3.0",
+      "declared_rust_version": "1.36",
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "unicode-properties",
+      "version": "0.1.5",
+      "declared_license": "(MIT OR Apache-2.0) AND Unicode-3.0",
+      "declared_rust_version": null,
+      "build_script": false,
+      "proc_macro": false
+    },
+    {
+      "name": "whoami",
+      "version": "2.1.3",
+      "declared_license": "Apache-2.0 OR BSL-1.0 OR MIT",
+      "declared_rust_version": "1.75",
+      "build_script": false,
+      "proc_macro": false
+    }
+  ],
+  "limitations": [
+    "OSV query unavailable (URLError)",
+    "Registry digest agreement is not upstream source or publisher provenance proof",
+    "Static build-surface triage is not complete source audit",
+    "No dependency code executed",
+    "No production TLS/authentication or driver acceptance",
+    "License metadata is not a license-text or notice review"
+  ]
+}
