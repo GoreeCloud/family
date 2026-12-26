@@ -7,8 +7,12 @@ A planned open-source, local-first, self-hosted family organizer and personal re
 Status: experimental synthetic Rust authorization and record repository foundation (0.1.0-dev). No production authentication, storage, service, UI, deployment, or security certification. Do not use this repository to store actual personal or medical records.
 
 - [Roadmap](docs/ROADMAP.md)
-- [Features](docs/FEATURES.md)
-- [Objectives](docs/OBJECTIVES.md)
+- [Implemented features](docs/IMPLEMENTED%20FEATURES.md) and [milestone history](docs/FEATURES.md)
+- [Planned features](docs/PLANNED%20FEATURES.md)
+- [Changelog](docs/CHANGELOGS.md)
+- [Objectives](docs/OBJECTIVES.md) and [competitive objectives](docs/COMPETITIVE-OBJECTIVES.md)
+- [Integrations](docs/INTEGRATIONS.md)
+- [Authority epochs and recovery](docs/AUTHORITY-EPOCHS.md)
 - [Security foundation](docs/SECURITY-FOUNDATION.md)
 - [Development checks](docs/DEVELOPMENT.md)
 - [PostgreSQL synthetic contract](storage/postgres/README.md)

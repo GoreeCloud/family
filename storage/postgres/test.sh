@@ -13,7 +13,7 @@ cleanup() {
   rm -f "$work/a" "$work/b" "$work/revoke" "$work/writer" "$work/reader"; rmdir "$work"
 }
 trap cleanup EXIT
-cid="$(docker run -d --rm --name "$name" --pull never --network none --memory 512m --cpus 1 --pids-limit 128 --tmpfs /var/lib/postgresql:rw,nosuid,nodev,size=256m -e POSTGRES_HOST_AUTH_METHOD=trust "$image" -c listen_addresses='' -c log_statement=none)"
+cid="$(docker run -d --rm --name "$name" --pull never --network none --memory 1g --cpus 1 --pids-limit 128 --tmpfs /var/lib/postgresql:rw,nosuid,nodev,size=640m -e POSTGRES_HOST_AUTH_METHOD=trust "$image" -c listen_addresses='' -c log_statement=none)"
 for i in $(seq 1 45); do
   if docker exec "$cid" pg_isready -U postgres >/dev/null 2>&1 && docker exec "$cid" psql -X -U postgres -Atqc "SELECT current_setting('listen_addresses')=''" | grep -qx t; then break; fi
   sleep 1
@@ -39,6 +39,17 @@ p3=00000000-0000-0000-0000-000000000013
 count=0
 check() { local label="$1" expected="$2" login="$3" query="$4" actual; actual="$(sql "$login" -c "$query")"; [[ "$actual" == "$expected" ]] || { printf 'FAIL %s: expected %s got %s\n' "$label" "$expected" "$actual" >&2; exit 1; }; count=$((count+1)); printf 'PASS %s\n' "$label"; }
 denied() { local label="$1" login="$2" query="$3" state="$4" err; if err="$(sql "$login" -v VERBOSITY=verbose -c "$query" 2>&1)"; then echo "FAIL $label accepted" >&2; exit 1; fi; [[ "$err" == *"$state:"* ]] || { echo "FAIL $label unexpected error $err" >&2; exit 1; }; count=$((count+1)); printf 'PASS %s\n' "$label"; }
+# A restored database must refuse everything until a trusted operator starts a new
+# epoch. Every restore below proves the lock first, then follows that procedure.
+restored_locked() {
+ local label="$1"
+ check "${label}_lineage_not_current" f "$admin" 'SELECT family.lineage_current()'
+ check "${label}_locked_reads" 0 "$a" 'SELECT count(*) FROM family.records'
+ check "${label}_locked_creation" "" "$a" "SELECT family.create_record('$h1','note','child',ARRAY['00000000-0000-0000-0000-000000000011'::uuid],'Denied',NULL)"
+ denied "${label}_locked_confirmation" "$admin" "SELECT family.confirm_grants('$h1','$a')" 55000
+}
+begin_epoch() { sql "$admin" -c "SELECT family.begin_epoch($1,'2026-01-01 UTC')"; }
+confirm_all() { sql "$admin" -c "SELECT count(family.confirm_grants(household_id,login)) FROM family.memberships" >/dev/null; }
 check owner_a_visibility 4 "$a" 'SELECT count(*) FROM family.records'
 check restricted_child_visibility 1 "$b" 'SELECT count(*) FROM family.records'
 check owner_b_visibility 1 "$c" 'SELECT count(*) FROM family.records'
@@ -163,6 +174,19 @@ docker exec "$cid" createdb -U postgres family_restore
 docker exec "$cid" pg_dump -U postgres "$db" | docker exec -i "$cid" psql -X -v ON_ERROR_STOP=1 -q -U postgres -d family_restore >/dev/null
 before="$(sql "$a" -c 'SELECT household_id,id,title,revision FROM family.records ORDER BY id')"
 db=family_restore
+restored_locked restored
+denied epoch_runtime_denied "$a" "SELECT family.begin_epoch(1,'2026-01-01 UTC')" 42501
+denied epoch_witness_required "$admin" "SELECT family.begin_epoch(NULL,'2026-01-01 UTC')" 22023
+denied epoch_infinite_witness_time "$admin" "SELECT family.begin_epoch(1,'-infinity')" 22023
+denied epoch_clock_behind_witness "$admin" "SELECT family.begin_epoch(1,clock_timestamp()+interval '1 hour')" 22023
+check epoch_unchanged_after_refusals 1 "$admin" 'SELECT family.current_epoch()'
+check epoch_exceeds_witness 8 "$admin" "SELECT family.begin_epoch(7,'2026-01-01 UTC')"
+check epoch_lineage_current t "$admin" 'SELECT family.lineage_current()'
+check epoch_unconfirmed_grants_inert 0 "$a" 'SELECT count(*) FROM family.records'
+check epoch_confirm_one_account t "$admin" "SELECT family.confirm_grants('$h1','$a')>0"
+check epoch_confirm_idempotent 0 "$admin" "SELECT family.confirm_grants('$h1','$a')"
+check epoch_other_account_still_inert 0 "$c" 'SELECT count(*) FROM family.records'
+confirm_all
 check restored_records "$before" "$a" 'SELECT household_id,id,title,revision FROM family.records ORDER BY id'
 check restored_permissions 0 "$b" 'SELECT count(*) FROM family.records'
 check restored_links 1 "$a" 'SELECT count(*) FROM family.links'
@@ -239,6 +263,9 @@ check expired_next_statement 0 "$b" "SELECT count(*) FROM family.records"
 
 # Collaboration runs after prior isolation, restore and revocation regressions.
 sql "$admin" -c "UPDATE family.grants SET revoked=false,expires_at='2100-01-01 UTC' WHERE login='$b'; UPDATE family.grants SET revoked=false WHERE login='$a' AND household_id='$h1'"
+# A grant that was revoked at confirmation time stays inert when only the flag is cleared.
+check history_unconfirmed_regrant_inert "" "$a" "SELECT family.change_history('$h1','$r1')"
+confirm_all
 check history_restored_current_revision 3 "$a" "SELECT family.change_history('$h1','$r1')->>'current_revision'"
 check history_restored 3 "$a" "SELECT jsonb_array_length(family.change_history('$h1','$r1')->'changes')"
 check history_read_only_denied "" "$b" "SELECT family.change_history('$h1','$r1')"
@@ -368,8 +395,30 @@ check preview_accepted_denied "" "$a" "SELECT family.privacy_preview('$h1','$pas
 docker exec "$cid" createdb -U postgres family_pass_restore
 docker exec "$cid" pg_dump -U postgres "$db" | docker exec -i "$cid" psql -X -v ON_ERROR_STOP=1 -q -U postgres -d family_pass_restore >/dev/null
 db=family_pass_restore
-check pass_restored_active accepted "$b" "SELECT family.pass_status('$h1','$pass4')->>'state'"
-check pass_restored_access 1 "$b" "SELECT count(*) FROM family.records WHERE id='$r2'"
+restored_locked pass_restored
+check pass_restored_status_locked "" "$b" "SELECT family.pass_status('$h1','$pass4')"
+check pass_restored_epoch 9 "$admin" "SELECT family.begin_epoch(8,'2026-01-01 UTC')"
+check pass_restored_admins_cleared 0 "$admin" 'SELECT count(*) FROM family.sharing_admins'
+check pass_restored_verification_cleared 0 "$admin" 'SELECT count(*) FROM family.sharing_step_up'
+check pass_restored_none_live 0 "$admin" "SELECT count(*) FROM family.sharing_passes WHERE state IN ('pending','accepted')"
+# A designated, verified administrator still cannot share on unconfirmed grants.
+sql "$admin" -c "INSERT INTO family.sharing_admins VALUES ('$h1','$a'); INSERT INTO family.sharing_step_up VALUES ('$h1','$a',clock_timestamp())"
+check pass_restored_unconfirmed_issuer_denied "" "$a" "SELECT family.offer_pass('$h1','$b',ARRAY['$p2'::uuid],ARRAY['schedule'],ARRAY[true],60,3600,true)"
+sql "$admin" -c "DELETE FROM family.sharing_admins; DELETE FROM family.sharing_step_up"
+confirm_all
+sql "$admin" -c "INSERT INTO family.sharing_step_up VALUES ('$h1','$a',clock_timestamp()),('$h1','$b',clock_timestamp())"
+check pass_restored_former_admin_denied "" "$a" "SELECT family.offer_pass('$h1','$b',ARRAY['$p2'::uuid],ARRAY['schedule'],ARRAY[true],60,3600,true)"
+# An accepted pass from the backup may have been revoked since. It never returns.
+check pass_restored_revoked revoked "$b" "SELECT family.pass_status('$h1','$pass4')->>'state'"
+check pass_restored_no_access 0 "$b" "SELECT count(*) FROM family.records WHERE id='$r2'"
+check pass_restored_no_reaccept "" "$b" "SELECT family.accept_pass('$h1','$pass4',1,true)"
+# A new pass in the new epoch works, and the withdrawal checks below use it.
+sql "$admin" -c "INSERT INTO family.sharing_admins VALUES ('$h1','$a')"
+pass4="$(sql "$a" -c "SELECT family.offer_pass('$h1','$b',ARRAY['$p2'::uuid],ARRAY['schedule'],ARRAY[true],60,3600,true)")"
+[[ "$pass4" =~ ^[0-9a-f-]{36}$ ]]
+check pass_new_epoch_accept 2 "$b" "SELECT family.accept_pass('$h1','$pass4',1,true)"
+check pass_new_epoch_active accepted "$b" "SELECT family.pass_status('$h1','$pass4')->>'state'"
+check pass_new_epoch_access 1 "$b" "SELECT count(*) FROM family.records WHERE id='$r2'"
 # Remove base grants before membership deletion because the original FK is restrictive.
 sql "$admin" -c "DELETE FROM family.grants WHERE household_id='$h1' AND login='$b'; DELETE FROM family.memberships WHERE household_id='$h1' AND login='$b'"
 check membership_withdraw_access 0 "$b" "SELECT count(*) FROM family.records"
@@ -400,6 +449,17 @@ check access_expiring_visible 1 "$b" "SELECT count(*) FROM family.records WHERE 
 sleep 7
 check access_expired_state expired "$b" "SELECT family.pass_status('$h1','$pass7')->>'state'"
 check access_expired_denied 0 "$b" "SELECT count(*) FROM family.records WHERE id='$r2'"
+
+# A live pass ends when its issuer's grants are no longer confirmed.
+pass8="$(sql "$a" -c "SELECT family.offer_pass('$h1','$b',ARRAY['$p2'::uuid],ARRAY['schedule'],ARRAY[false],60,3600,true)")"
+[[ "$pass8" =~ ^[0-9a-f-]{36}$ ]]
+check issuer_confirmed_accept 2 "$b" "SELECT family.accept_pass('$h1','$pass8',1,true)"
+check issuer_confirmed_visible 1 "$b" "SELECT count(*) FROM family.records WHERE id='$r2'"
+sql "$admin" -c "UPDATE family.grants SET authority_epoch=1 WHERE household_id='$h1' AND login='$a' AND scope_id='$p2' AND class='schedule' AND action='read'"
+check issuer_unconfirmed_pass_ends revoked "$b" "SELECT family.pass_status('$h1','$pass8')->>'state'"
+check issuer_unconfirmed_no_access 0 "$b" "SELECT count(*) FROM family.records WHERE id='$r2'"
+confirm_all
+check issuer_reconfirmed_pass_stays_ended revoked "$b" "SELECT family.pass_status('$h1','$pass8')->>'state'"
 
 # Parenting plan persistence: use the existing restored disposable DB.
 # Re-enroll synthetic direct grants only after prior withdrawal checks finish.
@@ -474,13 +534,77 @@ check parent_stale_stepup "" "$a" "SELECT family.parenting_propose('$h1','$plan'
 check parent_read_no_stepup 2 "$a" "SELECT $v->>'revision'"
 sql "$admin" -c "UPDATE family.sharing_step_up SET verified_at=clock_timestamp() WHERE login='$a'"
 check parent_repeatable_read_denied "" "$a" "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT $v; COMMIT"
+# Epoch and version stamps, and the caller-held witness precondition.
+ver() { sql "$admin" -c "SELECT authority_version FROM family.parenting_plans WHERE id='$plan'"; }
+v0="$(ver)"
+check stamp_calendar "9|$v0" "$a" "SELECT $v->>'epoch',$v->>'authority_version'"
+check stamp_receipt "9|$v0" "$b" "SELECT x->>'epoch',x->>'authority_version' FROM (SELECT family.parenting_receipt('$h1','$plan',1) x) q"
+pw="'$h1','$plan',2,'$day0'::date+8,'$day0'::date+9,'B'"
+check witness_older_epoch_denied "" "$a" "SELECT family.parenting_propose($pw,8,$v0)"
+check witness_newer_epoch_denied "" "$a" "SELECT family.parenting_propose($pw,10,1)"
+check witness_ahead_of_database_denied "" "$a" "SELECT family.parenting_propose($pw,9,$v0+1)"
+check witness_half_missing_denied "" "$a" "SELECT family.parenting_propose($pw,9,NULL)"
+check witness_version_unchanged "$v0" "$admin" "SELECT authority_version FROM family.parenting_plans WHERE id='$plan'"
+check witness_current_propose 5 "$a" "SELECT family.parenting_propose($pw,9,$v0)"
+check witness_propose_raises_version "$((v0+1))" "$admin" "SELECT authority_version FROM family.parenting_plans WHERE id='$plan'"
+check witness_resolve_ahead_denied "" "$b" "SELECT family.parenting_resolve('$h1','$plan',2,5,'declined',9,$v0+2)"
+check witness_older_version_resolve 2 "$b" "SELECT family.parenting_resolve('$h1','$plan',2,5,'declined',9,$v0)"
+check witness_resolve_raises_version "$((v0+2))" "$admin" "SELECT authority_version FROM family.parenting_plans WHERE id='$plan'"
+sql "$admin" -c "UPDATE family.grants SET revoked=true WHERE household_id='$h1' AND login='$a' AND scope_id='$p2' AND class='schedule' AND action='write'; UPDATE family.grants SET revoked=false WHERE household_id='$h1' AND login='$a' AND scope_id='$p2' AND class='schedule' AND action='write'"
+check stamp_ignores_other_child "$((v0+2))" "$b" "SELECT $v->>'authority_version'"
+
+# Durable clock. Moving the watermark ahead is what a server clock that later
+# moves back looks like. Every path must refuse, and none may lower it.
+check clock_advanced_by_decision t "$admin" "SELECT observed_at BETWEEN clock_timestamp()-interval '5 minutes' AND clock_timestamp() FROM family.households WHERE id='$h1'"
+check clock_heartbeat t "$admin" 'SELECT family.observe_clock()'
+denied clock_heartbeat_runtime_denied "$a" 'SELECT family.observe_clock()' 42501
+denied clock_private_advance "$a" "SELECT family.advance_clock('$h1')" 42501
+denied clock_private_lineage "$a" 'SELECT * FROM family.lineage' 42501
+sql "$admin" -c "UPDATE family.households SET observed_at=clock_timestamp()+interval '1 hour' WHERE id='$h1'"
+mark="$(sql "$admin" -c "SELECT observed_at FROM family.households WHERE id='$h1'")"
+check clock_back_records_denied 0 "$a" 'SELECT count(*) FROM family.records'
+check clock_back_patch_denied "" "$a" "SELECT family.patch_record('$h1','$r2',2,true,'Denied',false,NULL)"
+check clock_back_create_denied "" "$a" "SELECT family.create_record('$h1','note','child',ARRAY['$p2'::uuid],'Denied',NULL)"
+check clock_back_calendar_denied "" "$a" "SELECT $v"
+check clock_back_receipt_denied "" "$b" "SELECT family.parenting_receipt('$h1','$plan',1)"
+check clock_back_propose_denied "" "$a" "SELECT family.parenting_propose($pw)"
+check clock_back_offer_denied "" "$a" "SELECT family.offer_pass('$h1','$b',ARRAY['$p2'::uuid],ARRAY['schedule'],ARRAY[true],60,3600,true)"
+check clock_back_heartbeat_reports f "$admin" 'SELECT family.observe_clock()'
+denied clock_back_confirmation "$admin" "SELECT family.confirm_grants('$h1','$a')" 55000
+check clock_back_other_household_unaffected t "$c" 'SELECT count(*)>0 FROM family.records'
+check clock_watermark_kept "$mark" "$admin" "SELECT observed_at FROM family.households WHERE id='$h1'"
+sql "$admin" -c "UPDATE family.households SET observed_at=clock_timestamp() WHERE id='$h1'"
+check clock_recovered 2 "$a" "SELECT $v->>'revision'"
+# A denied request still advances the watermark, so a late attempt is remembered.
+before="$(sql "$admin" -c "SELECT observed_at FROM family.households WHERE id='$h1'")"
+check clock_denied_request "" "$a" "SELECT family.parenting_propose('$h1','$plan',1,'$day0'::date+8,'$day0'::date+9,'B')"
+check clock_denied_request_remembered t "$admin" "SELECT observed_at>'$before'::timestamptz FROM family.households WHERE id='$h1'"
+check clock_stranger_request "" "$c" "SELECT family.parenting_propose('$h1','$plan',2,'$day0'::date+8,'$day0'::date+9,'B')"
+# One client message, two statements: a decision and then a read. No false denial.
+check clock_same_message 2 "$a" "DO \$\$ BEGIN PERFORM family.parenting_propose('$h1','$plan',1,CURRENT_DATE+8,CURRENT_DATE+9,'B'); END \$\$; SELECT $v->>'revision'"
+
+# A pending request at backup time must not be acceptable after the restore.
+check parent_pending_before_backup 6 "$a" "SELECT family.parenting_propose($pw)"
 # A real logical dump/restore retains schedule and terminal receipts.
 docker exec "$cid" createdb -U postgres family_parenting_restore
 docker exec "$cid" pg_dump -U postgres "$db" | docker exec -i "$cid" psql -X -v ON_ERROR_STOP=1 -q -U postgres -d family_parenting_restore >/dev/null
 db=family_parenting_restore
+restored_locked parent_restored
+check parent_restored_calendar_locked "" "$a" "SELECT $v"
+check parent_restored_receipt_locked "" "$b" "SELECT family.parenting_receipt('$h1','$plan',1)"
+check parent_restored_accept_locked "" "$b" "SELECT family.parenting_resolve('$h1','$plan',2,6,'accepted')"
+check parent_restored_heartbeat_reports f "$admin" 'SELECT family.observe_clock()'
+check parent_restored_epoch 10 "$admin" "SELECT family.begin_epoch(9,'2026-01-01 UTC')"
+check parent_restored_pending_withdrawn_at_once cancelled "$admin" "SELECT state FROM family.parenting_proposals WHERE plan_id='$plan' AND sequence=6"
+check parent_restored_unconfirmed_hidden "" "$b" "SELECT $v"
+confirm_all
+check parent_restored_pending_cancelled cancelled "$b" "SELECT $v #>>'{latest,state}'"
+sql "$admin" -c "INSERT INTO family.sharing_step_up VALUES ('$h1','$a',clock_timestamp()),('$h1','$b',clock_timestamp())"
+check parent_restored_pending_not_acceptable "" "$b" "SELECT family.parenting_resolve('$h1','$plan',2,6,'accepted')"
+check parent_restored_old_witness_denied "" "$a" "SELECT family.parenting_propose($pw,9,1)"
 check parent_restored_revision 2 "$b" "SELECT $v->>'revision'"
 check parent_restored_slot B "$a" "SELECT $v #>>'{days,0,slot}'"
-check parent_restored_receipt withdrawn "$b" "SELECT $v #>>'{latest,state}'"
+check parent_restored_receipt withdrawn "$b" "SELECT family.parenting_receipt('$h1','$plan',4)->>'state'"
 check parent_restored_replay_denied "" "$b" "SELECT family.parenting_resolve('$h1','$plan',2,3,'accepted')"
 check parent_restored_older_receipt accepted "$a" "SELECT family.parenting_receipt('$h1','$plan',1)->>'state'"
 check parent_restored_cancelled_receipt cancelled "$b" "SELECT family.parenting_receipt('$h1','$plan',3)->>'state'"
@@ -489,5 +613,57 @@ check parent_restored_boundary_change true "$b" "SELECT $v #>>'{days,0,assignmen
 sql "$admin" -c "UPDATE family.grants SET revoked=true WHERE household_id='$h1' AND login='$b' AND scope_id='$p1' AND class='schedule' AND action='read'"
 check parent_revoked_receipt_hidden "" "$b" "SELECT family.parenting_receipt('$h1','$plan',1)"
 check parent_revoked_peer_receipt_preserved accepted "$a" "SELECT family.parenting_receipt('$h1','$plan',1)->>'state'"
+
+# Copy of a live database inside the same cluster: another database identity.
+sql "$admin" -c 'SELECT 1' >/dev/null
+docker exec "$cid" createdb -U postgres -T family_parenting_restore family_template_copy
+db=family_template_copy
+restored_locked template_copy
+check template_copy_calendar_locked "" "$a" "SELECT $v"
+db=family_parenting_restore
+
+# Physical copies of the whole cluster, started beside the original. The storage
+# is small, so drop finished databases and keep one copy at a time.
+for finished in family_fixture family_restore family_pass_restore family_template_copy; do docker exec "$cid" dropdb -U postgres "$finished"; done
+physical() { docker exec -i "$cid" psql -X -v ON_ERROR_STOP=1 -Atq -p 5433 -U "$1" -d "$db" -c "$2"; }
+physical_check() { local actual; actual="$(physical "$3" "$4")"; [[ "$actual" == "$2" ]] || { printf 'FAIL %s: expected %s got %s\n' "$1" "$2" "$actual" >&2; exit 1; }; count=$((count+1)); printf 'PASS %s\n' "$1"; }
+start_copy() { docker exec -u postgres "$cid" sh -c 'pg_ctl -D "$1" -w -t 60 -l "$1.log" -o "-p 5433 -c listen_addresses= -c shared_buffers=16MB -c log_statement=none" start >/dev/null' sh "$1" || { docker exec "$cid" tail -n 20 "$1.log" >&2; exit 1; }; }
+stop_copy() { docker exec -u postgres "$cid" sh -c 'pg_ctl -D "$1" -w -m immediate stop >/dev/null; rm -rf "$1" "$1.log"' sh "$1"; }
+copy=/var/lib/postgresql/family-physical-copy
+base_copy() { docker exec -u postgres "$cid" pg_basebackup -U postgres -D "$1" -c fast -X stream; }
+# Point-in-time recovery ends on a new timeline, which the database notices.
+base_copy "$copy-pitr"
+docker exec -u postgres "$cid" sh -c 'touch "$1/recovery.signal"; printf "restore_command = '"'"'false'"'"'\n" >> "$1/postgresql.auto.conf"' sh "$copy-pitr"
+start_copy "$copy-pitr"
+for i in $(seq 1 60); do [[ "$(physical "$admin" 'SELECT pg_is_in_recovery()')" == f ]] && break; sleep 0.5; done
+physical_check recovery_lineage_not_current f "$admin" 'SELECT family.lineage_current()'
+physical_check recovery_records_locked 0 "$a" 'SELECT count(*) FROM family.records'
+physical_check recovery_calendar_locked "" "$a" "SELECT $v"
+physical_check recovery_new_epoch 11 "$admin" "SELECT family.begin_epoch(10,'2026-01-01 UTC')"
+stop_copy "$copy-pitr"
+base_copy "$copy"
+stale="$(sql "$admin" -c "SELECT authority_version FROM family.parenting_plans WHERE id='$plan'")"
+# Access is withdrawn after the copy was made. The copy cannot know that, and a
+# plain start keeps the same timeline. Only the outside witness can tell.
+sql "$admin" -c "UPDATE family.grants SET revoked=true WHERE household_id='$h1' AND login='$a' AND scope_id='$p1' AND class='schedule' AND action='write'"
+now_version="$(sql "$admin" -c "SELECT authority_version FROM family.parenting_plans WHERE id='$plan'")"
+[[ "$now_version" -gt "$stale" ]] || { echo 'FAIL withdrawal version'; exit 1; }
+start_copy "$copy"
+physical_check snapshot_rollback_not_visible_inside t "$admin" 'SELECT family.lineage_current()'
+physical_check snapshot_rollback_shown_by_version "$stale" "$a" "SELECT $v->>'authority_version'"
+physical_check snapshot_rollback_denied_by_witness "" "$a" "SELECT family.parenting_propose($pw,10,$now_version)"
+stop_copy "$copy"
+# A dump restored on a new server: even with the same database number and the
+# same timeline, the cluster itself is another one.
+oid="$(sql "$admin" -c 'SELECT oid FROM pg_database WHERE datname=current_database()')"
+docker exec -u postgres "$cid" sh -c 'initdb -D "$1" -A trust >/dev/null' sh "$copy-new"
+start_copy "$copy-new"
+docker exec "$cid" sh -c 'pg_dumpall -U postgres --roles-only | grep -v "ROLE postgres" | psql -X -v ON_ERROR_STOP=1 -q -p 5433 -U postgres -d postgres' >/dev/null
+docker exec "$cid" psql -X -v ON_ERROR_STOP=1 -q -p 5433 -U postgres -d postgres -c "CREATE DATABASE $db OID = $oid"
+docker exec "$cid" sh -c 'pg_dump -U postgres "$1" | psql -X -v ON_ERROR_STOP=1 -q -p 5433 -U postgres -d "$1"' sh "$db" >/dev/null
+physical_check new_server_same_database_number "$oid|00000001" "$admin" 'SELECT database_oid,timeline FROM family.server_lineage()'
+physical_check new_server_lineage_not_current f "$admin" 'SELECT family.lineage_current()'
+physical_check new_server_records_locked 0 "$c" 'SELECT count(*) FROM family.records'
+stop_copy "$copy-new"
 
 printf 'Verified %s PostgreSQL contract checks\n' "$count"

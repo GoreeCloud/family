@@ -45,4 +45,8 @@ The SQL fixture adds preceding-day assignment-change markers and scoped read-onl
 
 A dependency-free driver-neutral Rust port and response decoder now validate the scope returned by SQL, contiguous civil-day windows and known terminal receipts. Malformed or failed post-dispatch mutations are uncertain; no automatic retry, and NULL is unavailable rather than proof of conflict. Recovery is read-only for a known proposal reference. The latest proposal must agree with the revision and cannot apply a pending/declined exception. This is a typed boundary, not a concrete driver, session authentication, complete schedule history verification, or a production API. See the PostgreSQL contract and source tests.
 
-Internal document revision: rev.6. External document version: 1.0.0. Last edited: 2026-12-14T21:36:52+00:00.
+## Restore and clock protection
+
+PostgreSQL 18.7 has since been qualified. Restored plans stay locked until a new authority epoch starts, pending requests are then cancelled, and the storage boundary keeps a rollback witness for each plan. This closes the restore-epoch and durable-clock items above for the synthetic contract. See [authority epochs](AUTHORITY-EPOCHS.md) for what remains.
+
+Internal document revision: rev.7. External document version: 1.0.0. Last edited: 2026-12-26T16:53:30+00:00.

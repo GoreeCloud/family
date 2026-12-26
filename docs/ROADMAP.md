@@ -1,6 +1,6 @@
 # Roadmap
 
-All phases are planned. No dates or release claims are assigned.
+No phase is complete. Phase 0 is in progress, together with synthetic groundwork for phases 1 and 2. No dates or release claims are assigned.
 
 | Phase | Deliverable and acceptance |
 |---|---|

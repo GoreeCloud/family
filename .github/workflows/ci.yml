@@ -42,3 +42,21 @@ jobs:
       - run: node --version
       - run: node --check web/preview/app.js
       - run: node --test web/preview/model.test.cjs
+
+  postgres-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # PostgreSQL 18.7 (Debian bookworm), pinned by registry digest.
+      POSTGRES_PINNED: postgres@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch the pinned database image
+        run: docker pull --quiet "$POSTGRES_PINNED"
+      - name: Run the synthetic database contract
+        run: |
+          FAMILY_POSTGRES_IMAGE="$(docker image inspect --format '{{.Id}}' "$POSTGRES_PINNED")"
+          export FAMILY_POSTGRES_IMAGE
+          bash storage/postgres/test.sh
