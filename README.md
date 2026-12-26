@@ -1,3 +1,5 @@
+<img src="web/preview/icons/app-icon.svg" alt="GoreeCloud Family icon" width="96" height="96">
+
 # GoreeCloud Family
 
 **Every important moment, privately connected.**
