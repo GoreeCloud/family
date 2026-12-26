@@ -18,6 +18,7 @@ Status: experimental synthetic Rust authorization and record repository foundati
 - [Security foundation](docs/SECURITY-FOUNDATION.md)
 - [Development checks](docs/DEVELOPMENT.md)
 - [PostgreSQL synthetic contract](storage/postgres/README.md)
+- [PostgreSQL adapter, development only](adapters/postgres/README.md)
 - [Typed API contract](docs/API-CONTRACT.md)
 - [Fictional dashboard preview](web/preview/README.md)
 

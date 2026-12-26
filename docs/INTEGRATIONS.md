@@ -12,8 +12,8 @@
 | GoreeCloud Mesh | Narrow, authorized access for other apps | Not connected |
 | Notify | Reminders without private content | Not connected |
 | Calendar and DAV | Optional, authorized calendar view | Not connected |
-| PostgreSQL 18 | Storage | Contract tested in throwaway containers; no driver admitted |
+| PostgreSQL 18 | Storage | Contract and parenting adapter tested in throwaway containers; the driver is admitted for development only |
 
 Family decides who may see a child's records. No integration may widen that. Secrets, addresses and real records never belong in this repository.
 
-Internal document revision: rev.1. External document version: 1.0.0. Last edited: 2026-12-26T16:53:30+00:00.
+Internal document revision: rev.2. External document version: 1.0.0. Last edited: 2026-12-26T22:23:50+00:00.

@@ -60,3 +60,35 @@ jobs:
           FAMILY_POSTGRES_IMAGE="$(docker image inspect --format '{{.Id}}' "$POSTGRES_PINNED")"
           export FAMILY_POSTGRES_IMAGE
           bash storage/postgres/test.sh
+
+  postgres-adapter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # Same pinned PostgreSQL 18.7 image as the database contract.
+      POSTGRES_PINNED: postgres@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+    defaults:
+      run:
+        working-directory: adapters/postgres
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install fixed Rust toolchains
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+          rustup toolchain install 1.88.0 --profile minimal
+      - name: Fetch exactly the locked packages
+        run: cargo +1.99.1 fetch --locked
+      - run: cargo +1.99.1 fmt --all -- --check
+      - run: cargo +1.99.1 clippy --all-targets --locked --offline -- -D warnings
+      - run: cargo +1.99.1 test --locked --offline
+      - name: Oldest supported compiler
+        run: cargo +1.88.0 check --all-targets --locked --offline
+      - name: Fetch the pinned database image
+        run: docker pull --quiet "$POSTGRES_PINNED"
+      - name: Run the adapter against a live throwaway database
+        run: |
+          FAMILY_POSTGRES_IMAGE="$(docker image inspect --format '{{.Id}}' "$POSTGRES_PINNED")"
+          export FAMILY_POSTGRES_IMAGE
+          bash test.sh cargo +1.99.1 test --locked --offline --test live -- --ignored --test-threads=1

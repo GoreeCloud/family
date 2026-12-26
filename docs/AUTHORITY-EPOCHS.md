@@ -1,6 +1,6 @@
 # Authority epochs and durable clock
 
-Status: synthetic database contract and typed Rust boundary. No production service, real family data or live driver.
+Status: synthetic database contract and typed Rust boundary. No production service or real family data. A development-only adapter exists for parenting plans.
 
 ## The problem
 
@@ -41,10 +41,10 @@ The witness must be stored durably outside the database and outside its backups.
 - Record reads and record changes do not carry a witness yet. Only parenting plans do. For records, an in-place disk rollback is still undetected.
 - `confirm_grants` trusts its caller. The authoritative source, GoreeCloud Identity, is not connected.
 - The checks run for each row. Counting a full household of about 250 records took about 84 ms instead of 41 ms in one local PostgreSQL 16 measurement.
-- No durable witness store, live driver, scheduler or production recovery exercise exists. Runtime roles cannot run any of the operator functions.
+- No durable witness store, scheduler or production recovery exercise exists. Runtime roles cannot run any of the operator functions.
 
 ## Verification
 
 The database suite proves the lock after a dump restore, a template copy, point-in-time recovery and a restore on a new server with the same database number. It proves each refusal while the clock is behind, and it shows that an in-place rollback is invisible inside the database but refused through the witness. Each safeguard was also removed on purpose, one at a time, to confirm that the suite fails without it. See [changelog](CHANGELOGS.md) for exact counts.
 
-Internal document revision: rev.1. External document version: 1.0.0. Last edited: 2026-12-26T16:53:30+00:00.
+Internal document revision: rev.2. External document version: 1.0.0. Last edited: 2026-12-26T22:23:50+00:00.
