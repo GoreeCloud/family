@@ -12,6 +12,11 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+#[path = "parenting_access.rs"]
+mod parenting_access;
+use crate::parenting_plan::PlanScope;
+pub use parenting_access::{ParentingAccessError, ParentingView, PlanClock};
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct RecordId(pub u128);
 
@@ -115,6 +120,7 @@ pub struct Repository {
     invitations: BTreeMap<(HouseholdId, InviteId), Invitation>,
     records: BTreeMap<(HouseholdId, RecordId), Record>,
     links: BTreeSet<(HouseholdId, RecordId, RecordId)>,
+    parenting_plans: BTreeMap<PlanScope, parenting_access::Entry>,
 }
 impl Repository {
     pub fn from_fixture(
@@ -141,6 +147,7 @@ impl Repository {
             grants,
             records: BTreeMap::new(),
             links: BTreeSet::new(),
+            parenting_plans: BTreeMap::new(),
         })
     }
     /// Trusted fixture setup only: administrator designation is not an edit grant.
