@@ -2,6 +2,18 @@
 
 Nothing has been released or deployed. All entries describe synthetic, experimental source.
 
+## 2026-12-26 — First live database connection
+
+**Added**
+
+- A [PostgreSQL adapter](../adapters/postgres/README.md) for parenting plans, for development only. It connects through a local socket, accepts only a login that proved itself with SCRAM-SHA-256 and has no special rights, gives every request a deadline and never repeats a change.
+
+**Checks**
+
+- Nine tests against a live throwaway PostgreSQL 18.7: two parents agreeing, 366 days, refused logins, withdrawn access, a restored database, a blocked change, eight rounds of accepting and withdrawing at once, a lost answer and a lost request. They also run in hosted checks.
+
+**Unchanged:** the core has no third-party packages and still supports Rust 1.85. Nothing is approved for real family data.
+
 ## 2026-12-26 — Official icon
 
 Family has its own approved icon. The fictional web preview shows it in place of the letter F, in the browser tab and for home screens. A missing space in the heading on phones is fixed.
@@ -37,4 +49,4 @@ Civil-day schedules, revision-bound change requests, participant authorization, 
 
 Synthetic policy, records, collaboration, Sharing Passes, database contract and fictional web preview. See [implemented features](IMPLEMENTED%20FEATURES.md).
 
-Internal document revision: rev.3. External document version: 1.0.0. Last edited: 2026-12-26T22:01:49+00:00.
+Internal document revision: rev.4. External document version: 1.0.0. Last edited: 2026-12-26T22:23:50+00:00.

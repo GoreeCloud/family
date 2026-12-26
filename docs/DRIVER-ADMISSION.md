@@ -1,6 +1,22 @@
-# PostgreSQL driver admission checkpoint — 2026-12-08
+# PostgreSQL driver admission
 
-Status: NOT ADMITTED for production. Initial metadata-only checkpoint below is historical; see the later successful isolated build. No driver added to the active Family manifest or toolchain change.
+**Status, 2026-12-26: admitted for development and tests only. NOT ADMITTED for production or real family data.** The sections from December 8 are kept as they were written.
+
+## Admission for development — 2026-12-26
+
+| Question | Answer |
+| --- | --- |
+| What | `postgres` 0.19.15 without default features, exactly pinned, only in [adapters/postgres](../adapters/postgres/README.md). The core still has no third-party packages |
+| Same packages as reviewed | The adapter's lock holds the same 83 third-party packages, versions and checksums as [the candidate lock](qualification/postgres-0.19.15-candidate.lock) |
+| Known vulnerabilities | RustSec database at commit `bc59f0e1a3b483937cc168f612e1fee83e0216ec`: 1,674 entries, 36 for these packages, none open. The same check reports known entries when older versions are put in |
+| Compiler | Rust 1.99.1, and 1.88 as the oldest supported. The core keeps 1.85 |
+| Tested live | PostgreSQL 18.7 in a throwaway container without a network, SCRAM-SHA-256 through a local socket, bound parameters, deadlines, lost answers, and two parents deciding at once |
+
+**Still blocking production:** source and license review of every indirect package, real accounts from GoreeCloud Identity, connections across machines with TLS, reuse of connections, the storage operations outside parenting plans, a durable witness, and an independent review.
+
+## Checkpoint — 2026-12-08
+
+Status then: not admitted for production. Initial metadata-only checkpoint below is historical; see the later successful isolated build. No driver added to the active Family manifest or toolchain change.
 
 Candidate metadata-only postgres 0.19.15 (default features false), 83 third-party packages. Local archive SHA-256 matches candidate Cargo.lock checksum for 83/83; no missing/ambiguous archives or mismatches. Candidate lock SHA-256 dd7c0db508f1b16804450f6ce1a9af11685c4831b0c89432c2e51f07f06b50b6. Local agreement is not independently verified provenance. Eleven archives contain build.rs; static keyword triage found process launch, environment and filesystem operations in compiler/build probes, not a malware determination. Four procedural macro packages previously identified. Declared license expressions include MIT, Apache-2.0, Unicode-3.0 and other alternatives; actual license text/notice obligations not yet reviewed.
 
