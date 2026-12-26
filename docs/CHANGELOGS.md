@@ -2,6 +2,20 @@
 
 Nothing has been released or deployed. All entries describe synthetic, experimental source.
 
+## 2026-12-26 — The first real screens
+
+**Added**
+
+- An installable [web app](../web/app/README.md) with the approved Two homes screens: sign in, Today, Calendar, a request, a lost answer, the child and To do, for phone, tablet and computer, in light and dark. Made-up data only.
+- An answer really changes the plan, once. A lost answer is looked up and never sent again.
+- It opens without a connection, updates as a whole, and a faulty version can be taken back.
+
+**Checks**
+
+- 14 tests of the day rules and the offline part, and more than 1,500 checks of the finished build in Chrome. They also run in hosted checks.
+
+**Not included:** sign-in, a service, real data, and every screen that is not drawn and approved yet. The older fictional preview stays until its parts are drawn again.
+
 ## 2026-12-26 — First live database connection
 
 **Added**
@@ -49,4 +63,4 @@ Civil-day schedules, revision-bound change requests, participant authorization, 
 
 Synthetic policy, records, collaboration, Sharing Passes, database contract and fictional web preview. See [implemented features](IMPLEMENTED%20FEATURES.md).
 
-Internal document revision: rev.4. External document version: 1.0.0. Last edited: 2026-12-26T22:23:50+00:00.
+Internal document revision: rev.5. External document version: 1.0.0. Last edited: 2026-12-26T23:16:01+00:00.

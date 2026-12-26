@@ -1,4 +1,6 @@
 # Fictional Family dashboard preview
+**Superseded.** The founder did not approve this look. The approved screens are in the [web app](../app/README.md). This preview stays only as a reference for parts that are not drawn again yet. Do not build on its design.
+
 This deliberately dependency-free, static HTML/CSS/JS design prototype is not the planned React/TypeScript/Vite PWA. It has no HTTP API, authentication, real family input, local/session storage, service worker, installability or production data. It is intended to establish navigation, record hierarchy and responsive behavior before framework integration. Child filtering is presentation only, not authorization. All data fictional; task completion is ephemeral. The icon is the official Family icon, copied unchanged from brand-assets; see [icons](icons/README.md). Product palette remains proposed.
 
 GC UI foundation tokens are copied unchanged from published Stable v1.0.0 source commit 31513cd3fd72c760b4540cd864fd0e0d87446d95, src/tokens.css, MIT notice retained in vendor/gc-ui/LICENSE. Product-specific CSS consumes those tokens. Full framework/adoption, palette collision, visual review, accessibility and native client gates remain open.

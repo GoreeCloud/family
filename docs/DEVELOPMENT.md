@@ -9,3 +9,5 @@ Hosted checks also run the database contract on the pinned PostgreSQL 18.7 image
 The subsequent hardening fixture passed 35 checks against the same PostgreSQL 18.7 image, including concurrent permission revocation. The fixture remains isolated and separate from hosted Rust CI.
 
 Driver-facing SQL page functions and typed Rust dispatch: 39 Rust tests, 47 PostgreSQL fixture checks. Dependency admission remains blocked; see API-CONTRACT.md.
+
+The [web app](../web/app/README.md) needs Node 24, or 22.18 and later, and has its own locked packages and checks.
