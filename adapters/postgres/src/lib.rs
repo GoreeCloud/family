@@ -264,7 +264,7 @@ fn transact<T>(
 // size of an answer is limited before it is sent.
 const CALENDAR: &str = "
 WITH v AS MATERIALIZED (SELECT family.parenting_view($1::text::uuid,$2::text::uuid,$3::text::date,$4::text::date) AS j),
-d AS MATERIALIZED (SELECT x.n,x.e FROM v,jsonb_array_elements(v.j->'days') WITH ORDINALITY x(e,n) ORDER BY x.n LIMIT $5+1)
+d AS MATERIALIZED (SELECT x.n,x.e FROM v,jsonb_array_elements(v.j->'days') WITH ORDINALITY x(e,n) ORDER BY x.n LIMIT $5::bigint+1)
 SELECT left(j->>'household',36),left(j->>'child',36),left(j->>'plan',36),
 (j->>'epoch')::bigint,(j->>'authority_version')::bigint,(j->>'revision')::bigint,
 ARRAY(SELECT left(e->>'day',10) FROM d ORDER BY n),ARRAY(SELECT left(e->>'slot',2) FROM d ORDER BY n),
