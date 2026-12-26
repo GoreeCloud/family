@@ -2,6 +2,10 @@
 
 Nothing has been released or deployed. All entries describe synthetic, experimental source.
 
+## 2026-12-26 — Official icon
+
+Family has its own approved icon. The fictional web preview shows it in place of the letter F, in the browser tab and for home screens. A missing space in the heading on phones is fixed.
+
 ## 2026-12-26 — Authority epochs and durable clock
 
 **Security**
@@ -33,4 +37,4 @@ Civil-day schedules, revision-bound change requests, participant authorization, 
 
 Synthetic policy, records, collaboration, Sharing Passes, database contract and fictional web preview. See [implemented features](IMPLEMENTED%20FEATURES.md).
 
-Internal document revision: rev.2. External document version: 1.0.0. Last edited: 2026-12-26T17:37:45+00:00.
+Internal document revision: rev.3. External document version: 1.0.0. Last edited: 2026-12-26T22:01:49+00:00.
