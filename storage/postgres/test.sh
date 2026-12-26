@@ -13,7 +13,7 @@ cleanup() {
   rm -f "$work/a" "$work/b" "$work/revoke" "$work/writer" "$work/reader"; rmdir "$work"
 }
 trap cleanup EXIT
-cid="$(docker run -d --rm --name "$name" --pull never --network none --memory 512m --cpus 1 --pids-limit 128 --tmpfs /var/lib/postgresql:rw,nosuid,nodev,size=256m -e POSTGRES_HOST_AUTH_METHOD=trust "$image" -c listen_addresses='' -c log_statement=none)"
+cid="$(docker run -d --rm --name "$name" --pull never --network none --memory 1g --cpus 1 --pids-limit 128 --tmpfs /var/lib/postgresql:rw,nosuid,nodev,size=640m -e POSTGRES_HOST_AUTH_METHOD=trust "$image" -c listen_addresses='' -c log_statement=none)"
 for i in $(seq 1 45); do
   if docker exec "$cid" pg_isready -U postgres >/dev/null 2>&1 && docker exec "$cid" psql -X -U postgres -Atqc "SELECT current_setting('listen_addresses')=''" | grep -qx t; then break; fi
   sleep 1
@@ -622,16 +622,18 @@ restored_locked template_copy
 check template_copy_calendar_locked "" "$a" "SELECT $v"
 db=family_parenting_restore
 
-# Physical copies of the whole cluster, started beside the original.
+# Physical copies of the whole cluster, started beside the original. The storage
+# is small, so drop finished databases and keep one copy at a time.
+for finished in family_fixture family_restore family_pass_restore family_template_copy; do docker exec "$cid" dropdb -U postgres "$finished"; done
 physical() { docker exec -i "$cid" psql -X -v ON_ERROR_STOP=1 -Atq -p 5433 -U "$1" -d "$db" -c "$2"; }
 physical_check() { local actual; actual="$(physical "$3" "$4")"; [[ "$actual" == "$2" ]] || { printf 'FAIL %s: expected %s got %s\n' "$1" "$2" "$actual" >&2; exit 1; }; count=$((count+1)); printf 'PASS %s\n' "$1"; }
 start_copy() { docker exec -u postgres "$cid" sh -c 'pg_ctl -D "$1" -w -t 60 -l "$1.log" -o "-p 5433 -c listen_addresses= -c shared_buffers=16MB -c log_statement=none" start >/dev/null' sh "$1" || { docker exec "$cid" tail -n 20 "$1.log" >&2; exit 1; }; }
 stop_copy() { docker exec -u postgres "$cid" sh -c 'pg_ctl -D "$1" -w -m immediate stop >/dev/null; rm -rf "$1" "$1.log"' sh "$1"; }
 copy=/var/lib/postgresql/family-physical-copy
-stale="$(sql "$admin" -c "SELECT authority_version FROM family.parenting_plans WHERE id='$plan'")"
-docker exec -u postgres "$cid" pg_basebackup -U postgres -D "$copy" -c fast -X stream
+base_copy() { docker exec -u postgres "$cid" pg_basebackup -U postgres -D "$1" -c fast -X stream; }
 # Point-in-time recovery ends on a new timeline, which the database notices.
-docker exec -u postgres "$cid" sh -c 'cp -a "$1" "$1-pitr"; touch "$1-pitr/recovery.signal"; printf "restore_command = '"'"'false'"'"'\n" >> "$1-pitr/postgresql.auto.conf"' sh "$copy"
+base_copy "$copy-pitr"
+docker exec -u postgres "$cid" sh -c 'touch "$1/recovery.signal"; printf "restore_command = '"'"'false'"'"'\n" >> "$1/postgresql.auto.conf"' sh "$copy-pitr"
 start_copy "$copy-pitr"
 for i in $(seq 1 60); do [[ "$(physical "$admin" 'SELECT pg_is_in_recovery()')" == f ]] && break; sleep 0.5; done
 physical_check recovery_lineage_not_current f "$admin" 'SELECT family.lineage_current()'
@@ -639,6 +641,8 @@ physical_check recovery_records_locked 0 "$a" 'SELECT count(*) FROM family.recor
 physical_check recovery_calendar_locked "" "$a" "SELECT $v"
 physical_check recovery_new_epoch 11 "$admin" "SELECT family.begin_epoch(10,'2026-01-01 UTC')"
 stop_copy "$copy-pitr"
+base_copy "$copy"
+stale="$(sql "$admin" -c "SELECT authority_version FROM family.parenting_plans WHERE id='$plan'")"
 # Access is withdrawn after the copy was made. The copy cannot know that, and a
 # plain start keeps the same timeline. Only the outside witness can tell.
 sql "$admin" -c "UPDATE family.grants SET revoked=true WHERE household_id='$h1' AND login='$a' AND scope_id='$p1' AND class='schedule' AND action='write'"
