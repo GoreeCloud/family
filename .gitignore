@@ -4,3 +4,5 @@ target/
 *.sqlite*
 *.pem
 *.key
+node_modules/
+web/app/dist/
