@@ -4,7 +4,60 @@ SET LOCAL ROLE family_fixture_schema_owner;
 CREATE SCHEMA family;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 REVOKE ALL ON SCHEMA family FROM PUBLIC;
-CREATE TABLE family.households(id uuid PRIMARY KEY);
+CREATE TABLE family.households(
+ id uuid PRIMARY KEY,
+ -- Highest trusted server time seen by a protected change. Never moves back.
+ observed_at timestamptz NOT NULL DEFAULT '-infinity'
+);
+-- Database lineage and authority epoch. A restored, copied or promoted database
+-- is not the database that last received revocations, so it must not authorize
+-- anything until a trusted operator starts a new epoch (family.begin_epoch).
+CREATE TABLE family.lineage(
+ singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+ epoch bigint NOT NULL CHECK(epoch BETWEEN 1 AND 9007199254740991),
+ system_identifier bigint NOT NULL,database_oid oid NOT NULL,timeline text NOT NULL,
+ started_at timestamptz NOT NULL
+);
+ALTER TABLE family.lineage ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON family.lineage FROM PUBLIC;
+-- Cluster identity, database identity and WAL timeline of the running server.
+-- A read-only standby cannot report a write timeline and therefore errors.
+CREATE FUNCTION family.server_lineage(OUT system_identifier bigint,OUT database_oid oid,OUT timeline text)
+LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
+ SELECT c.system_identifier,(SELECT d.oid FROM pg_database d WHERE d.datname=current_database()),
+ left(pg_walfile_name(pg_current_wal_lsn()),8) FROM pg_control_system() c;
+$$;
+INSERT INTO family.lineage SELECT true,1,l.system_identifier,l.database_oid,l.timeline,clock_timestamp() FROM family.server_lineage() l;
+CREATE FUNCTION family.current_epoch() RETURNS bigint LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
+ SELECT epoch FROM family.lineage;
+$$;
+-- False for every restored or copied database until a new epoch is started.
+CREATE FUNCTION family.lineage_current() RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
+ SELECT EXISTS(SELECT 1 FROM family.lineage l,family.server_lineage() s WHERE l.system_identifier=s.system_identifier
+ AND l.database_oid=s.database_oid AND l.timeline=s.timeline);
+$$;
+-- The live clock is compared, not the statement time: a protected change may
+-- advance the watermark earlier within the same client message.
+CREATE FUNCTION family.clock_sound(h uuid) RETURNS boolean LANGUAGE sql VOLATILE SET search_path=pg_catalog,family AS $$
+ SELECT coalesce((SELECT clock_timestamp()>=x.observed_at FROM family.households x WHERE x.id=h),false);
+$$;
+-- One gate for every authorization decision in this household.
+CREATE FUNCTION family.authority_sound(h uuid) RETURNS boolean LANGUAGE sql VOLATILE SET search_path=pg_catalog,family AS $$
+ SELECT family.lineage_current() AND family.clock_sound(h);
+$$;
+-- The caller must already hold the exclusive household lock. Returns the trusted
+-- time, or NULL when the clock moved back or the lineage is not current. The
+-- watermark also advances when the caller later denies the request.
+CREATE FUNCTION family.advance_clock(h uuid) RETURNS timestamptz LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,family AS $$
+DECLARE t timestamptz:=clock_timestamp();
+BEGIN
+ IF NOT family.lineage_current() THEN RETURN NULL; END IF;
+ UPDATE family.households SET observed_at=t WHERE id=h AND observed_at<=t;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ RETURN t;
+END;
+$$;
+REVOKE ALL ON FUNCTION family.server_lineage(),family.current_epoch(),family.lineage_current(),family.clock_sound(uuid),family.authority_sound(uuid),family.advance_clock(uuid) FROM PUBLIC;
 CREATE TABLE family.profiles(
  household_id uuid NOT NULL REFERENCES family.households(id),
  id uuid NOT NULL, PRIMARY KEY(household_id,id)
@@ -21,6 +74,8 @@ CREATE TABLE family.grants(
  action text NOT NULL CHECK(action IN ('read','write')),
  starts_at timestamptz NOT NULL, expires_at timestamptz NOT NULL,
  revoked boolean NOT NULL DEFAULT false,
+ -- A grant counts only in the epoch in which trusted authority confirmed it.
+ authority_epoch bigint NOT NULL DEFAULT family.current_epoch() CHECK(authority_epoch>0),
  PRIMARY KEY(household_id,login,scope_id,class,action),
  FOREIGN KEY(household_id,login) REFERENCES family.memberships(household_id,login),
  FOREIGN KEY(household_id,profile_scope) REFERENCES family.profiles(household_id,id),
@@ -275,7 +330,7 @@ CREATE FUNCTION family.sharing_admin(h uuid,who name) RETURNS boolean LANGUAGE s
  WHERE a.household_id=h AND a.login=who AND EXISTS(SELECT 1 FROM family.sharing_accounts x WHERE x.login=who AND x.active));
 $$;
 CREATE FUNCTION family.sharing_fresh(h uuid,t timestamptz) RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
- SELECT EXISTS(SELECT 1 FROM family.sharing_step_up s WHERE s.household_id=h AND s.login=session_user
+ SELECT family.authority_sound(h) AND EXISTS(SELECT 1 FROM family.sharing_step_up s WHERE s.household_id=h AND s.login=session_user
  AND s.verified_at<=t AND s.verified_at>=t-interval '300 seconds' AND EXISTS(SELECT 1 FROM family.sharing_accounts a WHERE a.login=session_user AND a.active));
 $$;
 CREATE FUNCTION family.sharing_supported(h uuid,p uuid,t timestamptz) RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
@@ -285,7 +340,8 @@ CREATE FUNCTION family.sharing_supported(h uuid,p uuid,t timestamptz) RETURNS bo
  AND NOT EXISTS(SELECT 1 FROM family.sharing_selections s CROSS JOIN (VALUES('read'),('write')) req(action)
  WHERE s.household_id=h AND s.pass_id=p AND (req.action='read' OR s.can_edit)
  AND NOT EXISTS(SELECT 1 FROM family.grants g WHERE g.household_id=h AND g.login=i.issuer AND g.scope_id=s.child
- AND g.class=s.class AND g.action=req.action AND NOT g.revoked AND g.starts_at<=t AND g.expires_at>=i.access_expires)));
+ AND g.class=s.class AND g.action=req.action AND NOT g.revoked AND g.authority_epoch=family.current_epoch()
+ AND g.starts_at<=t AND g.expires_at>=i.access_expires)));
 $$;
 CREATE FUNCTION family.pass_covers(h uuid,p uuid,scopes uuid[],cls text,requested text)
 RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
@@ -299,14 +355,15 @@ REVOKE ALL ON FUNCTION family.pass_covers(uuid,uuid,uuid[],text,text) FROM PUBLI
 -- Private helper called inside existing definer boundaries; never exposes arbitrary principals.
 CREATE FUNCTION family.scope_permitted(h uuid,scopes uuid[],cls text,requested text,t timestamptz)
 RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
- SELECT coalesce(cardinality(scopes)>0 AND requested IN ('read','write')
+ SELECT coalesce(cardinality(scopes)>0 AND requested IN ('read','write') AND family.authority_sound(h)
  AND EXISTS(SELECT 1 FROM family.memberships m WHERE m.household_id=h AND m.login=session_user)
  AND NOT EXISTS(SELECT 1 FROM family.sharing_accounts a WHERE a.login=session_user AND NOT a.active)
  AND (
  NOT EXISTS(SELECT 1 FROM unnest(scopes) x CROSS JOIN (VALUES('read'),('write')) req(action)
  WHERE (req.action='read' OR requested='write') AND NOT EXISTS(
  SELECT 1 FROM family.grants g WHERE g.household_id=h AND g.login=session_user AND g.scope_id=x
- AND g.class=cls AND g.action=req.action AND NOT g.revoked AND g.starts_at<=t AND t<g.expires_at))
+ AND g.class=cls AND g.action=req.action AND NOT g.revoked AND g.authority_epoch=family.current_epoch()
+ AND g.starts_at<=t AND t<g.expires_at))
  OR EXISTS(SELECT 1 FROM family.sharing_passes i WHERE i.household_id=h AND i.recipient=session_user
  AND i.state='accepted' AND i.changed_at<=t AND t<i.access_expires AND family.sharing_supported(h,i.id,t)
  AND family.pass_covers(h,i.id,scopes,cls,requested))
@@ -355,8 +412,8 @@ BEGIN
  OR (SELECT count(DISTINCT (child,cls)) FROM unnest(children,classes) s(child,cls))<>cardinality(children) THEN RETURN NULL; END IF;
  IF NOT family.sharing_admin(h,session_user) THEN RETURN NULL; END IF;
  PERFORM 1 FROM family.households WHERE id=h FOR UPDATE;
- t:=clock_timestamp();
- IF NOT family.sharing_admin(h,session_user) OR NOT family.sharing_fresh(h,t)
+ t:=family.advance_clock(h);
+ IF t IS NULL OR NOT family.sharing_admin(h,session_user) OR NOT family.sharing_fresh(h,t)
  OR NOT EXISTS(SELECT 1 FROM family.sharing_accounts a WHERE a.login=recipient AND a.active)
  OR EXISTS(SELECT 1 FROM unnest(children) x WHERE NOT EXISTS(SELECT 1 FROM family.profiles c WHERE c.household_id=h AND c.id=x))
  OR (SELECT count(*) FROM family.sharing_passes i WHERE i.household_id=h)>=64
@@ -364,7 +421,8 @@ BEGIN
  AND ((i.state='pending' AND t<i.offer_expires) OR (i.state='accepted' AND t<i.access_expires))) THEN RETURN NULL; END IF;
  IF EXISTS(SELECT 1 FROM unnest(children,classes,edits) s(child,cls,edit) CROSS JOIN (VALUES('read'),('write')) req(action)
  WHERE (req.action='read' OR edit) AND NOT EXISTS(SELECT 1 FROM family.grants g WHERE g.household_id=h AND g.login=session_user AND g.scope_id=child
- AND g.class=cls AND g.action=req.action AND NOT g.revoked AND g.starts_at<=t AND g.expires_at>=t+make_interval(secs=>access_seconds))) THEN RETURN NULL; END IF;
+ AND g.class=cls AND g.action=req.action AND NOT g.revoked AND g.authority_epoch=family.current_epoch()
+ AND g.starts_at<=t AND g.expires_at>=t+make_interval(secs=>access_seconds))) THEN RETURN NULL; END IF;
  INSERT INTO family.sharing_passes VALUES(h,p,session_user,recipient,t,t+make_interval(secs=>offer_seconds),t+make_interval(secs=>access_seconds),'pending',1,t);
  INSERT INTO family.sharing_selections SELECT h,p,child,cls,edit FROM unnest(children,classes,edits) s(child,cls,edit);
  RETURN p;
@@ -382,9 +440,9 @@ BEGIN
  IF current_setting('transaction_isolation')<>'read committed' OR confirmed IS DISTINCT FROM true OR expected IS DISTINCT FROM 1::bigint
  OR NOT EXISTS(SELECT 1 FROM family.sharing_passes x WHERE x.household_id=h AND x.id=p AND x.recipient=session_user) THEN RETURN NULL; END IF;
  PERFORM 1 FROM family.households WHERE id=h FOR UPDATE;
- t:=clock_timestamp();
+ t:=family.advance_clock(h);
  SELECT * INTO i FROM family.sharing_passes WHERE household_id=h AND id=p;
- IF NOT FOUND OR i.recipient<>session_user OR i.state<>'pending' OR i.revision<>expected OR t>=i.offer_expires
+ IF NOT FOUND OR t IS NULL OR i.recipient<>session_user OR i.state<>'pending' OR i.revision<>expected OR t>=i.offer_expires
  OR NOT family.sharing_fresh(h,t) OR NOT family.sharing_supported(h,p,t) THEN RETURN NULL; END IF;
  INSERT INTO family.memberships VALUES(h,session_user) ON CONFLICT DO NOTHING;
  UPDATE family.sharing_passes SET state='accepted',revision=2,changed_at=t WHERE household_id=h AND id=p;
@@ -396,8 +454,8 @@ DECLARE i family.sharing_passes%ROWTYPE; t timestamptz;
 BEGIN
  IF current_setting('transaction_isolation')<>'read committed' OR NOT EXISTS(SELECT 1 FROM family.sharing_passes x WHERE x.household_id=h AND x.id=p AND (x.recipient=session_user OR family.sharing_admin(h,session_user))) THEN RETURN NULL; END IF;
  PERFORM 1 FROM family.households WHERE id=h FOR UPDATE;
- t:=clock_timestamp(); SELECT * INTO i FROM family.sharing_passes WHERE household_id=h AND id=p;
- IF NOT FOUND OR NOT family.sharing_fresh(h,t) OR (i.recipient<>session_user AND NOT family.sharing_admin(h,session_user))
+ t:=family.advance_clock(h); SELECT * INTO i FROM family.sharing_passes WHERE household_id=h AND id=p;
+ IF NOT FOUND OR t IS NULL OR NOT family.sharing_fresh(h,t) OR (i.recipient<>session_user AND NOT family.sharing_admin(h,session_user))
  OR expected IS DISTINCT FROM i.revision OR i.state='revoked' THEN RETURN NULL; END IF;
  UPDATE family.sharing_passes SET state='revoked',revision=i.revision+1,changed_at=t WHERE household_id=h AND id=p;
  RETURN i.revision+1;
@@ -490,6 +548,7 @@ BEGIN
  PERFORM 1 FROM family.households WHERE id=h FOR UPDATE;
  IF NOT FOUND OR NOT EXISTS (SELECT 1 FROM family.memberships m WHERE m.household_id=h AND m.login=session_user)
  THEN RETURN NULL; END IF;
+ IF family.advance_clock(h) IS NULL THEN RETURN NULL; END IF;
  record_class:=CASE WHEN new_kind='task' THEN 'task' WHEN new_kind='note' THEN 'note' ELSE 'schedule' END;
  scopes:=CASE WHEN new_scope='household' THEN ARRAY[zero_id] ELSE children END;
  IF EXISTS(SELECT 1 FROM unnest(children) x WHERE NOT EXISTS(SELECT 1 FROM family.profiles p WHERE p.household_id=h AND p.id=x))
@@ -678,6 +737,9 @@ CREATE TABLE family.parenting_plans(
  pattern text NOT NULL CHECK(pattern ~ '^[AB]{1,56}$'),
  revision bigint NOT NULL DEFAULT 1 CHECK(revision BETWEEN 1 AND 129),
  sequence bigint NOT NULL DEFAULT 0 CHECK(sequence BETWEEN 0 AND 256),
+ -- Rises with every decision or participant grant change on this plan. It is
+ -- plan-scoped so that it reveals nothing about other children or records.
+ authority_version bigint NOT NULL DEFAULT 1 CHECK(authority_version BETWEEN 1 AND 9007199254740991),
  PRIMARY KEY(household_id,id), UNIQUE(household_id,child),
  FOREIGN KEY(household_id,child) REFERENCES family.profiles(household_id,id),
  CHECK(id<>'00000000-0000-0000-0000-000000000000' AND parent_a<>parent_b)
@@ -708,13 +770,14 @@ CREATE TRIGGER parenting_proposal_lock BEFORE INSERT OR UPDATE OR DELETE ON fami
 -- Private direct-grant check, excluding passes and household wildcards.
 CREATE FUNCTION family.parenting_direct(h uuid,c uuid,who name,edit boolean,t timestamptz)
 RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
- SELECT EXISTS(SELECT 1 FROM family.memberships m JOIN family.sharing_accounts a USING(login)
+ SELECT family.authority_sound(h) AND EXISTS(SELECT 1 FROM family.memberships m JOIN family.sharing_accounts a USING(login)
  WHERE m.household_id=h AND m.login=who AND a.active)
  AND EXISTS(SELECT 1 FROM family.profiles p WHERE p.household_id=h AND p.id=c)
  AND NOT EXISTS(SELECT 1 FROM (VALUES('read'),('write')) req(action)
  WHERE (req.action='read' OR edit) AND NOT EXISTS(SELECT 1 FROM family.grants g
  WHERE g.household_id=h AND g.scope_id=c AND g.login=who AND g.class='schedule'
- AND g.action=req.action AND NOT g.revoked AND g.starts_at<=t AND t<g.expires_at));
+ AND g.action=req.action AND NOT g.revoked AND g.authority_epoch=family.current_epoch()
+ AND g.starts_at<=t AND t<g.expires_at));
 $$;
 CREATE FUNCTION family.parenting_can_edit(p family.parenting_plans,t timestamptz)
 RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
@@ -730,6 +793,8 @@ CREATE FUNCTION family.parenting_cancel_on_grant_change()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,family AS $$
 BEGIN
  IF OLD.class='schedule' AND OLD.action IN ('read','write') THEN
+  UPDATE family.parenting_plans p SET authority_version=p.authority_version+1
+  WHERE p.household_id=OLD.household_id AND p.child=OLD.scope_id AND OLD.login IN(p.parent_a,p.parent_b);
   UPDATE family.parenting_proposals q SET state='cancelled',resolved_at=greatest(clock_timestamp(),q.opened_at)
   FROM family.parenting_plans p WHERE q.household_id=p.household_id AND q.plan_id=p.id AND q.state='pending'
   AND p.household_id=OLD.household_id AND p.child=OLD.scope_id AND OLD.login IN(p.parent_a,p.parent_b);
@@ -740,9 +805,20 @@ $$;
 REVOKE ALL ON FUNCTION family.parenting_cancel_on_grant_change() FROM PUBLIC;
 CREATE TRIGGER parenting_cancel_grant AFTER UPDATE OR DELETE ON family.grants FOR EACH ROW EXECUTE FUNCTION family.parenting_cancel_on_grant_change();
 
+-- A caller-held witness is a precondition: the last epoch and version that the
+-- trusted service saw, kept outside this database. It catches a rollback that
+-- leaves no trace here, such as a reverted disk snapshot. Both or neither.
+CREATE FUNCTION family.parenting_witnessed(p family.parenting_plans,witness_epoch bigint,witness_version bigint)
+RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
+ SELECT CASE WHEN witness_epoch IS NULL AND witness_version IS NULL THEN true
+ ELSE coalesce(witness_epoch=family.current_epoch() AND p.authority_version>=witness_version,false) END;
+$$;
+REVOKE ALL ON FUNCTION family.parenting_witnessed(family.parenting_plans,bigint,bigint) FROM PUBLIC;
+
 -- A single household exclusive lock serializes proposal decisions and grant changes.
 -- Trusted fixture enrollment is a private table insert, not a runtime API.
-CREATE FUNCTION family.parenting_propose(h uuid,pid uuid,expected bigint,request_first date,request_last date,request_slot text)
+CREATE FUNCTION family.parenting_propose(h uuid,pid uuid,expected bigint,request_first date,request_last date,request_slot text,
+ witness_epoch bigint DEFAULT NULL,witness_version bigint DEFAULT NULL)
 RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
 DECLARE p family.parenting_plans%ROWTYPE; t timestamptz; today date;
 BEGIN
@@ -751,18 +827,20 @@ BEGIN
  IF NOT EXISTS(SELECT 1 FROM family.memberships m WHERE m.household_id=h AND m.login=session_user) THEN RETURN NULL; END IF;
  PERFORM 1 FROM family.households WHERE id=h FOR UPDATE;
  SELECT * INTO p FROM family.parenting_plans WHERE household_id=h AND id=pid;
- t:=clock_timestamp(); today:=(t AT TIME ZONE 'UTC')::date;
- IF NOT FOUND OR NOT family.parenting_can_edit(p,t) OR p.revision<>expected OR p.sequence>=256 OR p.revision>=129
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ t:=family.advance_clock(h); today:=(t AT TIME ZONE 'UTC')::date;
+ IF t IS NULL OR NOT family.parenting_witnessed(p,witness_epoch,witness_version) OR NOT family.parenting_can_edit(p,t) OR p.revision<>expected OR p.sequence>=256 OR p.revision>=129
  OR request_first<=today OR request_first<p.anchor THEN RETURN NULL; END IF;
  IF EXISTS(SELECT 1 FROM family.parenting_proposals q WHERE q.household_id=h AND q.plan_id=pid
  AND (q.state='pending' OR (q.state='accepted' AND q.first_day<=request_last AND q.last_day>=request_first))) THEN RETURN NULL; END IF;
- UPDATE family.parenting_plans SET sequence=p.sequence+1 WHERE household_id=h AND id=pid;
+ UPDATE family.parenting_plans SET sequence=p.sequence+1,authority_version=p.authority_version+1 WHERE household_id=h AND id=pid;
  INSERT INTO family.parenting_proposals(household_id,plan_id,sequence,base_revision,proposer,first_day,last_day,slot,opened_at)
  VALUES(h,pid,p.sequence+1,p.revision,session_user,request_first,request_last,request_slot,t);
  RETURN p.sequence+1;
 END;
 $$;
-CREATE FUNCTION family.parenting_resolve(h uuid,pid uuid,expected bigint,seq bigint,decision text)
+CREATE FUNCTION family.parenting_resolve(h uuid,pid uuid,expected bigint,seq bigint,decision text,
+ witness_epoch bigint DEFAULT NULL,witness_version bigint DEFAULT NULL)
 RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
 DECLARE p family.parenting_plans%ROWTYPE; q family.parenting_proposals%ROWTYPE; t timestamptz; today date;
 BEGIN
@@ -771,8 +849,9 @@ BEGIN
  IF NOT EXISTS(SELECT 1 FROM family.memberships m WHERE m.household_id=h AND m.login=session_user) THEN RETURN NULL; END IF;
  PERFORM 1 FROM family.households WHERE id=h FOR UPDATE;
  SELECT * INTO p FROM family.parenting_plans WHERE household_id=h AND id=pid;
- t:=clock_timestamp(); today:=(t AT TIME ZONE 'UTC')::date;
- IF NOT FOUND OR NOT family.parenting_can_edit(p,t) OR p.revision<>expected THEN RETURN NULL; END IF;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ t:=family.advance_clock(h); today:=(t AT TIME ZONE 'UTC')::date;
+ IF t IS NULL OR NOT family.parenting_witnessed(p,witness_epoch,witness_version) OR NOT family.parenting_can_edit(p,t) OR p.revision<>expected THEN RETURN NULL; END IF;
  SELECT * INTO q FROM family.parenting_proposals WHERE household_id=h AND plan_id=pid AND sequence=seq AND state='pending';
  IF NOT FOUND OR q.base_revision<>expected OR t<q.opened_at
  OR (decision='expired' AND today<q.first_day)
@@ -781,11 +860,9 @@ BEGIN
  OR (decision='withdrawn' AND q.proposer<>session_user) THEN RETURN NULL; END IF;
  UPDATE family.parenting_proposals SET state=decision,resolved_at=t,resolver=session_user
  WHERE household_id=h AND plan_id=pid AND sequence=seq;
- IF decision='accepted' THEN
-  UPDATE family.parenting_plans SET revision=p.revision+1 WHERE household_id=h AND id=pid;
-  RETURN p.revision+1;
- END IF;
- RETURN p.revision;
+ UPDATE family.parenting_plans SET revision=p.revision+CASE WHEN decision='accepted' THEN 1 ELSE 0 END,
+ authority_version=p.authority_version+1 WHERE household_id=h AND id=pid;
+ RETURN p.revision+CASE WHEN decision='accepted' THEN 1 ELSE 0 END;
 END;
 $$;
 
@@ -822,11 +899,11 @@ BEGIN
  SELECT jsonb_build_object('sequence',q.sequence,'base_revision',q.base_revision,'state',q.state,'first_day',q.first_day,'last_day',q.last_day,'slot',q.slot,
  'proposer',CASE WHEN q.proposer=p.parent_a THEN 'A' ELSE 'B' END) INTO latest
  FROM family.parenting_proposals q WHERE q.household_id=h AND q.plan_id=pid ORDER BY q.sequence DESC LIMIT 1;
- RETURN jsonb_build_object('household',p.household_id,'child',p.child,'plan',p.id,'revision',p.revision,'days',days,'latest',latest);
+ RETURN jsonb_build_object('household',p.household_id,'child',p.child,'plan',p.id,'epoch',family.current_epoch(),'authority_version',p.authority_version,'revision',p.revision,'days',days,'latest',latest);
 END;
 $$;
-REVOKE ALL ON FUNCTION family.parenting_propose(uuid,uuid,bigint,date,date,text),family.parenting_resolve(uuid,uuid,bigint,bigint,text),family.parenting_view(uuid,uuid,date,date) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION family.parenting_propose(uuid,uuid,bigint,date,date,text),family.parenting_resolve(uuid,uuid,bigint,bigint,text),family.parenting_view(uuid,uuid,date,date)
+REVOKE ALL ON FUNCTION family.parenting_propose(uuid,uuid,bigint,date,date,text,bigint,bigint),family.parenting_resolve(uuid,uuid,bigint,bigint,text,bigint,bigint),family.parenting_view(uuid,uuid,date,date) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION family.parenting_propose(uuid,uuid,bigint,date,date,text,bigint,bigint),family.parenting_resolve(uuid,uuid,bigint,bigint,text,bigint,bigint),family.parenting_view(uuid,uuid,date,date)
  TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
 -- Terminal receipt lookup for uncertain writes; does not replay a mutation.
 CREATE FUNCTION family.parenting_receipt(h uuid,pid uuid,seq bigint)
@@ -840,7 +917,7 @@ BEGIN
  t:=clock_timestamp();
  IF NOT FOUND OR session_user NOT IN(p.parent_a,p.parent_b)
  OR NOT family.parenting_direct(h,p.child,session_user,false,t) THEN RETURN NULL; END IF;
- SELECT jsonb_build_object('household',h,'child',p.child,'plan',pid,'sequence',q.sequence,
+ SELECT jsonb_build_object('household',h,'child',p.child,'plan',pid,'epoch',family.current_epoch(),'authority_version',p.authority_version,'sequence',q.sequence,
  'base_revision',q.base_revision,'agreed_revision',q.base_revision+CASE WHEN q.state='accepted' THEN 1 ELSE 0 END,
  'state',q.state,'proposer',CASE WHEN q.proposer=p.parent_a THEN 'A' ELSE 'B' END,
  'resolver',CASE WHEN q.resolver=p.parent_a THEN 'A' WHEN q.resolver=p.parent_b THEN 'B' ELSE NULL END,
@@ -852,4 +929,63 @@ $$;
 REVOKE ALL ON FUNCTION family.parenting_receipt(uuid,uuid,bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION family.parenting_receipt(uuid,uuid,bigint)
  TO family_fixture_owner_a,family_fixture_child_a,family_fixture_owner_b;
+
+-- Trusted operator functions. No runtime role may execute them.
+-- Start a new authority epoch after a restore, copy, promotion or clock repair.
+-- floor_epoch and floor_time come from the witness kept outside this database,
+-- so a new epoch can neither repeat an older one nor start in the past.
+-- Everything that a revocation might have ended since the backup is withdrawn:
+-- pending requests, passes, designated administrators and recent verification.
+-- Grants stay recorded but are inert until authority confirms them again.
+CREATE FUNCTION family.begin_epoch(floor_epoch bigint,floor_time timestamptz)
+RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+DECLARE t timestamptz; next_epoch bigint;
+BEGIN
+ IF current_setting('transaction_isolation')<>'read committed' THEN RAISE EXCEPTION 'read committed required' USING ERRCODE='25000'; END IF;
+ IF floor_epoch IS NULL OR floor_epoch<1 OR floor_time IS NULL OR NOT isfinite(floor_time) THEN
+  RAISE EXCEPTION 'witness required' USING ERRCODE='22023';
+ END IF;
+ PERFORM 1 FROM family.households ORDER BY id FOR UPDATE;
+ PERFORM 1 FROM family.lineage FOR UPDATE;
+ t:=clock_timestamp();
+ IF t<floor_time THEN RAISE EXCEPTION 'server clock is behind the witness' USING ERRCODE='22023'; END IF;
+ UPDATE family.parenting_proposals SET state='cancelled',resolved_at=greatest(t,opened_at) WHERE state='pending';
+ UPDATE family.sharing_passes SET state='revoked',revision=revision+1,changed_at=greatest(t,changed_at) WHERE state IN ('pending','accepted');
+ DELETE FROM family.sharing_step_up;
+ DELETE FROM family.sharing_admins;
+ UPDATE family.parenting_plans SET authority_version=authority_version+1;
+ UPDATE family.households SET observed_at=t;
+ UPDATE family.lineage l SET epoch=greatest(l.epoch,floor_epoch)+1,system_identifier=s.system_identifier,
+ database_oid=s.database_oid,timeline=s.timeline,started_at=t FROM family.server_lineage() s RETURNING l.epoch INTO next_epoch;
+ RETURN next_epoch;
+END;
+$$;
+-- Confirm one account's unrevoked grants in the current epoch, after checking
+-- them against the authoritative source. Returns how many were confirmed.
+CREATE FUNCTION family.confirm_grants(h uuid,who name)
+RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+DECLARE confirmed bigint;
+BEGIN
+ PERFORM 1 FROM family.households WHERE id=h FOR UPDATE;
+ IF NOT family.authority_sound(h) THEN RAISE EXCEPTION 'start a new epoch first' USING ERRCODE='55000'; END IF;
+ UPDATE family.grants SET authority_epoch=family.current_epoch() WHERE household_id=h AND login=who AND NOT revoked
+ AND authority_epoch<>family.current_epoch();
+ GET DIAGNOSTICS confirmed=ROW_COUNT;
+ RETURN confirmed;
+END;
+$$;
+-- Heartbeat for a trusted scheduler. Expiry that passes while nobody changes
+-- anything is remembered only when the clock is observed. False means trouble.
+CREATE FUNCTION family.observe_clock() RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+DECLARE t timestamptz;
+BEGIN
+ IF NOT family.lineage_current() THEN RETURN false; END IF;
+ PERFORM 1 FROM family.households ORDER BY id FOR UPDATE;
+ t:=clock_timestamp();
+ IF EXISTS(SELECT 1 FROM family.households WHERE observed_at>t) THEN RETURN false; END IF;
+ UPDATE family.households SET observed_at=t;
+ RETURN true;
+END;
+$$;
+REVOKE ALL ON FUNCTION family.begin_epoch(bigint,timestamptz),family.confirm_grants(uuid,name),family.observe_clock() FROM PUBLIC;
 COMMIT;

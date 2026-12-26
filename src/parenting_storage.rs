@@ -7,6 +7,8 @@ use crate::storage_bridge::PortFailure;
 
 pub const MAX_REVISION: u64 = 129;
 pub const MAX_SEQUENCE: u64 = 256;
+/// Largest epoch or version the database accepts; exact in JSON numbers too.
+pub const MAX_STAMP: u64 = 9_007_199_254_740_991;
 const MAX_EPOCH_MICROS: i64 = 253_402_300_799_999_999;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -17,6 +19,77 @@ pub enum StorageError {
     BackendUnavailable,
     /// A mutation was dispatched but its outcome cannot safely be asserted.
     UncertainWrite,
+    /// Storage answered from an older authority state than already witnessed.
+    /// The answer is discarded. Stop and let an operator start a new epoch.
+    AuthorityRolledBack,
+    /// A mutation needs a witnessed state first. Read the calendar or receipt.
+    WitnessRequired,
+}
+/// Position of one plan's authority state. Ordered by epoch, then version.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct AuthorityStamp {
+    epoch: u64,
+    version: u64,
+}
+impl AuthorityStamp {
+    pub fn new(epoch: u64, version: u64) -> Option<Self> {
+        let valid = 1..=MAX_STAMP;
+        (valid.contains(&epoch) && valid.contains(&version)).then_some(Self { epoch, version })
+    }
+    pub fn epoch(self) -> u64 {
+        self.epoch
+    }
+    pub fn version(self) -> u64 {
+        self.version
+    }
+    fn decode(epoch: i64, version: i64) -> Result<Self, StorageError> {
+        u64::try_from(epoch)
+            .ok()
+            .zip(u64::try_from(version).ok())
+            .and_then(|(e, v)| Self::new(e, v))
+            .ok_or(StorageError::InvalidResponse)
+    }
+}
+/// Highest authority state that the trusted service has seen for one plan. A
+/// database cannot notice that its own disk was reverted, so the caller must
+/// keep this value durably OUTSIDE that database and its backups. It is not
+/// authentication and it does not replace the database's own epoch checks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AuthorityWitness {
+    scope: PlanScope,
+    highest: Option<AuthorityStamp>,
+}
+impl AuthorityWitness {
+    /// No earlier state is known: the first valid answer is trusted. Use only
+    /// for a newly enrolled plan, never after losing a stored witness.
+    pub fn first_contact(scope: PlanScope) -> Self {
+        Self {
+            scope,
+            highest: None,
+        }
+    }
+    pub fn resume(scope: PlanScope, highest: AuthorityStamp) -> Self {
+        Self {
+            scope,
+            highest: Some(highest),
+        }
+    }
+    /// The value to store durably after each successful call.
+    pub fn highest(&self) -> Option<AuthorityStamp> {
+        self.highest
+    }
+    fn observe(&mut self, seen: AuthorityStamp) -> Result<(), StorageError> {
+        if self.highest.is_some_and(|known| seen < known) {
+            return Err(StorageError::AuthorityRolledBack);
+        }
+        self.highest = Some(seen);
+        Ok(())
+    }
+    /// A committed decision raises the version by at least one, so a database
+    /// that later forgets this decision is recognized.
+    fn decided(&mut self, before: AuthorityStamp) {
+        self.highest = AuthorityStamp::new(before.epoch, before.version + 1).or(self.highest);
+    }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RequestState {
@@ -101,6 +174,8 @@ pub struct DecodedLatest {
 pub struct DecodedCalendar {
     /// Must be returned by storage, not filled from the request.
     pub scope: PlanScope,
+    pub epoch: i64,
+    pub authority_version: i64,
     pub revision: i64,
     pub days: Vec<DecodedDay>,
     pub latest: Option<DecodedLatest>,
@@ -114,6 +189,7 @@ pub struct LatestRequest {
 }
 #[derive(Debug, Eq, PartialEq)]
 pub struct Calendar {
+    pub stamp: AuthorityStamp,
     pub revision: PlanRevision,
     pub days: Vec<ProjectedDay>,
     pub latest: Option<LatestRequest>,
@@ -138,6 +214,7 @@ pub fn decode_calendar(
     let n = query.count()?;
     let raw = raw.ok_or(StorageError::Unavailable)?;
     let bad = StorageError::InvalidResponse;
+    let stamp = AuthorityStamp::decode(raw.epoch, raw.authority_version)?;
     let revision = u64::try_from(raw.revision).map_err(|_| bad)?;
     if raw.scope != query.scope || !valid_revision(revision) || raw.days.len() != n {
         return Err(bad);
@@ -201,6 +278,7 @@ pub fn decode_calendar(
         }
     };
     Ok(Calendar {
+        stamp,
         revision: PlanRevision {
             scope: raw.scope,
             revision,
@@ -212,6 +290,8 @@ pub fn decode_calendar(
 
 pub struct DecodedReceipt {
     pub scope: PlanScope,
+    pub epoch: i64,
+    pub authority_version: i64,
     pub sequence: i64,
     pub base_revision: i64,
     pub agreed_revision: i64,
@@ -223,6 +303,7 @@ pub struct DecodedReceipt {
 }
 #[derive(Debug, Eq, PartialEq)]
 pub struct TerminalReceipt {
+    pub stamp: AuthorityStamp,
     pub reference: ProposalRef,
     pub agreed: PlanRevision,
     pub state: RequestState,
@@ -239,6 +320,7 @@ pub fn decode_receipt(
     }
     let raw = raw.ok_or(StorageError::Unavailable)?;
     let bad = StorageError::InvalidResponse;
+    let stamp = AuthorityStamp::decode(raw.epoch, raw.authority_version)?;
     let r = reference(raw.scope, raw.base_revision, raw.sequence)?;
     let state = RequestState::decode(&raw.state)?;
     let proposer = slot(&raw.proposer)?;
@@ -259,6 +341,7 @@ pub fn decode_receipt(
         return Err(bad);
     }
     Ok(TerminalReceipt {
+        stamp,
         reference: r,
         agreed: PlanRevision {
             scope: r.base.scope,
@@ -273,7 +356,8 @@ pub fn decode_receipt(
 
 /// A future concrete driver must bind the authenticated principal and SQL
 /// parameters independently, cap decoding before allocation, and report
-/// success only after commit. It must never retry mutations automatically.
+/// success only after commit. It must never retry mutations automatically. The
+/// witnessed stamp goes to the database as a precondition of every mutation.
 pub trait ParentingPort {
     fn calendar(&mut self, query: CalendarQuery) -> Result<Option<DecodedCalendar>, PortFailure>;
     fn receipt(&mut self, reference: ProposalRef) -> Result<Option<DecodedReceipt>, PortFailure>;
@@ -281,39 +365,59 @@ pub trait ParentingPort {
         &mut self,
         base: PlanRevision,
         exception: ScheduleException,
+        witnessed: AuthorityStamp,
     ) -> Result<Option<i64>, PortFailure>;
     fn resolve(
         &mut self,
         reference: ProposalRef,
         decision: Resolution,
+        witnessed: AuthorityStamp,
     ) -> Result<Option<i64>, PortFailure>;
 }
 pub struct ValidatedParenting<'a, P> {
     port: &'a mut P,
+    witness: &'a mut AuthorityWitness,
 }
 impl<'a, P: ParentingPort> ValidatedParenting<'a, P> {
-    pub fn new(port: &'a mut P) -> Self {
-        Self { port }
+    pub fn new(port: &'a mut P, witness: &'a mut AuthorityWitness) -> Self {
+        Self { port, witness }
+    }
+    fn witnesses(&self, scope: PlanScope) -> Result<(), StorageError> {
+        if valid_scope(scope) && self.witness.scope == scope {
+            Ok(())
+        } else {
+            Err(StorageError::InvalidRequest)
+        }
+    }
+    fn precondition(&self, scope: PlanScope) -> Result<AuthorityStamp, StorageError> {
+        self.witnesses(scope)?;
+        self.witness.highest.ok_or(StorageError::WitnessRequired)
     }
     pub fn calendar(&mut self, query: CalendarQuery) -> Result<Calendar, StorageError> {
         query.count()?;
-        decode_calendar(
+        self.witnesses(query.scope)?;
+        let calendar = decode_calendar(
             query,
             self.port
                 .calendar(query)
                 .map_err(|_| StorageError::BackendUnavailable)?,
-        )
+        )?;
+        self.witness.observe(calendar.stamp)?;
+        Ok(calendar)
     }
     pub fn receipt(&mut self, reference: ProposalRef) -> Result<TerminalReceipt, StorageError> {
         if !valid_ref(reference) {
             return Err(StorageError::InvalidRequest);
         }
-        decode_receipt(
+        self.witnesses(reference.base.scope)?;
+        let receipt = decode_receipt(
             reference,
             self.port
                 .receipt(reference)
                 .map_err(|_| StorageError::BackendUnavailable)?,
-        )
+        )?;
+        self.witness.observe(receipt.stamp)?;
+        Ok(receipt)
     }
     pub fn propose(
         &mut self,
@@ -326,13 +430,16 @@ impl<'a, P: ParentingPort> ValidatedParenting<'a, P> {
         {
             return Err(StorageError::InvalidRequest);
         }
+        let witnessed = self.precondition(base.scope)?;
         let sequence = self
             .port
-            .propose(base, exception)
+            .propose(base, exception, witnessed)
             .map_err(|_| StorageError::UncertainWrite)?
             .ok_or(StorageError::Unavailable)?;
-        reference(base.scope, base.revision as i64, sequence)
-            .map_err(|_| StorageError::UncertainWrite)
+        let created = reference(base.scope, base.revision as i64, sequence)
+            .map_err(|_| StorageError::UncertainWrite)?;
+        self.witness.decided(witnessed);
+        Ok(created)
     }
     pub fn resolve(
         &mut self,
@@ -342,15 +449,17 @@ impl<'a, P: ParentingPort> ValidatedParenting<'a, P> {
         if !valid_ref(reference) {
             return Err(StorageError::InvalidRequest);
         }
+        let witnessed = self.precondition(reference.base.scope)?;
         let actual = self
             .port
-            .resolve(reference, decision)
+            .resolve(reference, decision, witnessed)
             .map_err(|_| StorageError::UncertainWrite)?
             .ok_or(StorageError::Unavailable)?;
         let expected = reference.base.revision + u64::from(decision == Resolution::Accept);
         if actual != expected as i64 {
             return Err(StorageError::UncertainWrite);
         }
+        self.witness.decided(witnessed);
         Ok(PlanRevision {
             scope: reference.base.scope,
             revision: expected,
@@ -380,6 +489,8 @@ mod tests {
     fn raw() -> DecodedCalendar {
         DecodedCalendar {
             scope: S,
+            epoch: 3,
+            authority_version: 7,
             revision: 2,
             days: vec![
                 DecodedDay {
@@ -418,6 +529,8 @@ mod tests {
     fn receipt() -> DecodedReceipt {
         DecodedReceipt {
             scope: S,
+            epoch: 3,
+            authority_version: 7,
             sequence: 1,
             base_revision: 1,
             agreed_revision: 2,
@@ -576,6 +689,14 @@ mod tests {
         calls: usize,
         fail: bool,
         result: Option<i64>,
+        stamp: Option<(i64, i64)>,
+        sent: Option<AuthorityStamp>,
+    }
+    fn stamp(epoch: u64, version: u64) -> AuthorityStamp {
+        AuthorityStamp::new(epoch, version).unwrap()
+    }
+    fn known() -> AuthorityWitness {
+        AuthorityWitness::resume(S, stamp(3, 7))
     }
     impl ParentingPort for Fake {
         fn calendar(&mut self, _: CalendarQuery) -> Result<Option<DecodedCalendar>, PortFailure> {
@@ -583,7 +704,9 @@ mod tests {
             if self.fail {
                 Err(PortFailure)
             } else {
-                Ok(Some(raw()))
+                let mut x = raw();
+                (x.epoch, x.authority_version) = self.stamp.unwrap_or((3, 7));
+                Ok(Some(x))
             }
         }
         fn receipt(&mut self, _: ProposalRef) -> Result<Option<DecodedReceipt>, PortFailure> {
@@ -591,23 +714,33 @@ mod tests {
             if self.fail {
                 Err(PortFailure)
             } else {
-                Ok(Some(receipt()))
+                let mut x = receipt();
+                (x.epoch, x.authority_version) = self.stamp.unwrap_or((3, 7));
+                Ok(Some(x))
             }
         }
         fn propose(
             &mut self,
             _: PlanRevision,
             _: ScheduleException,
+            witnessed: AuthorityStamp,
         ) -> Result<Option<i64>, PortFailure> {
             self.calls += 1;
+            self.sent = Some(witnessed);
             if self.fail {
                 Err(PortFailure)
             } else {
                 Ok(self.result)
             }
         }
-        fn resolve(&mut self, _: ProposalRef, _: Resolution) -> Result<Option<i64>, PortFailure> {
+        fn resolve(
+            &mut self,
+            _: ProposalRef,
+            _: Resolution,
+            witnessed: AuthorityStamp,
+        ) -> Result<Option<i64>, PortFailure> {
             self.calls += 1;
+            self.sent = Some(witnessed);
             if self.fail {
                 Err(PortFailure)
             } else {
@@ -628,7 +761,7 @@ mod tests {
         let mut q = query();
         q.scope.child = 0;
         assert_eq!(
-            ValidatedParenting::new(&mut f).calendar(q),
+            ValidatedParenting::new(&mut f, &mut known()).calendar(q),
             Err(StorageError::InvalidRequest)
         );
         assert_eq!(f.calls, 0);
@@ -640,7 +773,7 @@ mod tests {
             ..Fake::default()
         };
         assert_eq!(
-            ValidatedParenting::new(&mut f).resolve(r(), Resolution::Accept),
+            ValidatedParenting::new(&mut f, &mut known()).resolve(r(), Resolution::Accept),
             Err(StorageError::UncertainWrite)
         );
         assert_eq!(f.calls, 1);
@@ -652,7 +785,7 @@ mod tests {
             ..Fake::default()
         };
         assert_eq!(
-            ValidatedParenting::new(&mut f).propose(r().base, ex()),
+            ValidatedParenting::new(&mut f, &mut known()).propose(r().base, ex()),
             Err(StorageError::UncertainWrite)
         );
         assert_eq!(f.calls, 1);
@@ -664,7 +797,7 @@ mod tests {
             ..Fake::default()
         };
         assert_eq!(
-            ValidatedParenting::new(&mut f).receipt(r()),
+            ValidatedParenting::new(&mut f, &mut known()).receipt(r()),
             Err(StorageError::BackendUnavailable)
         );
         assert_eq!(f.calls, 1);
@@ -676,12 +809,12 @@ mod tests {
             ..Fake::default()
         };
         assert_eq!(
-            ValidatedParenting::new(&mut f).propose(r().base, ex()),
+            ValidatedParenting::new(&mut f, &mut known()).propose(r().base, ex()),
             Ok(r())
         );
         f.result = Some(2);
         assert_eq!(
-            ValidatedParenting::new(&mut f)
+            ValidatedParenting::new(&mut f, &mut known())
                 .resolve(r(), Resolution::Accept)
                 .unwrap()
                 .revision,
@@ -693,9 +826,137 @@ mod tests {
     fn sql_null_is_unavailable_not_conflict() {
         let mut f = Fake::default();
         assert_eq!(
-            ValidatedParenting::new(&mut f).resolve(r(), Resolution::Accept),
+            ValidatedParenting::new(&mut f, &mut known()).resolve(r(), Resolution::Accept),
             Err(StorageError::Unavailable)
         );
         assert_eq!(f.calls, 1);
+    }
+    #[test]
+    fn stamp_bounds() {
+        assert!(AuthorityStamp::new(0, 1).is_none());
+        assert!(AuthorityStamp::new(1, 0).is_none());
+        assert!(AuthorityStamp::new(MAX_STAMP + 1, 1).is_none());
+        assert!(AuthorityStamp::new(MAX_STAMP, MAX_STAMP).is_some());
+        // The epoch outranks any version inside an older epoch.
+        assert!(stamp(2, 1) > stamp(1, MAX_STAMP));
+        for (epoch, version) in [(0, 1), (-1, 1), (1, 0), (1, -1), (i64::MAX, 1)] {
+            let mut x = raw();
+            (x.epoch, x.authority_version) = (epoch, version);
+            assert_eq!(decode_calendar(query(), Some(x)), Err(BAD));
+            let mut x = receipt();
+            (x.epoch, x.authority_version) = (epoch, version);
+            assert_eq!(decode_receipt(r(), Some(x)), Err(BAD));
+        }
+    }
+    #[test]
+    fn older_answers_are_discarded_and_not_learned() {
+        for old in [(3, 6), (2, 7), (2, 9_000)] {
+            let mut f = Fake {
+                stamp: Some(old),
+                ..Fake::default()
+            };
+            let mut w = known();
+            let mut v = ValidatedParenting::new(&mut f, &mut w);
+            assert_eq!(v.calendar(query()), Err(StorageError::AuthorityRolledBack));
+            assert_eq!(v.receipt(r()), Err(StorageError::AuthorityRolledBack));
+            assert_eq!(w, known());
+        }
+    }
+    #[test]
+    fn newer_answers_raise_the_witness() {
+        for new in [(3, 7), (3, 8), (4, 1)] {
+            let mut f = Fake {
+                stamp: Some(new),
+                ..Fake::default()
+            };
+            let mut w = known();
+            let seen = ValidatedParenting::new(&mut f, &mut w)
+                .calendar(query())
+                .unwrap()
+                .stamp;
+            assert_eq!(seen, stamp(new.0 as u64, new.1 as u64));
+            assert_eq!(w.highest(), Some(seen));
+        }
+    }
+    #[test]
+    fn invalid_answer_does_not_raise_the_witness() {
+        let mut f = Fake {
+            stamp: Some((9, 0)),
+            ..Fake::default()
+        };
+        let mut w = known();
+        assert_eq!(
+            ValidatedParenting::new(&mut f, &mut w).calendar(query()),
+            Err(BAD)
+        );
+        assert_eq!(w, known());
+    }
+    #[test]
+    fn mutation_needs_a_witnessed_state_first() {
+        let mut f = Fake {
+            result: Some(1),
+            ..Fake::default()
+        };
+        let mut w = AuthorityWitness::first_contact(S);
+        let mut v = ValidatedParenting::new(&mut f, &mut w);
+        assert_eq!(
+            v.propose(r().base, ex()),
+            Err(StorageError::WitnessRequired)
+        );
+        assert_eq!(
+            v.resolve(r(), Resolution::Accept),
+            Err(StorageError::WitnessRequired)
+        );
+        v.calendar(query()).unwrap();
+        assert_eq!(v.propose(r().base, ex()), Ok(r()));
+        assert_eq!((f.calls, f.sent), (2, Some(stamp(3, 7))));
+        assert_eq!(w.highest(), Some(stamp(3, 8)));
+    }
+    #[test]
+    fn forgotten_decision_is_recognized() {
+        let mut f = Fake {
+            result: Some(2),
+            ..Fake::default()
+        };
+        let mut w = known();
+        let mut v = ValidatedParenting::new(&mut f, &mut w);
+        v.resolve(r(), Resolution::Accept).unwrap();
+        // The disk is reverted to just before the committed decision.
+        assert_eq!(v.calendar(query()), Err(StorageError::AuthorityRolledBack));
+    }
+    #[test]
+    fn failed_or_refused_mutation_leaves_the_witness() {
+        for (fail, result) in [(true, None), (false, None), (false, Some(99))] {
+            let mut f = Fake {
+                fail,
+                result,
+                ..Fake::default()
+            };
+            let mut w = known();
+            assert!(ValidatedParenting::new(&mut f, &mut w)
+                .resolve(r(), Resolution::Accept)
+                .is_err());
+            assert_eq!(w, known());
+        }
+    }
+    #[test]
+    fn witness_of_another_plan_is_not_used() {
+        let mut other = S;
+        other.plan = 9;
+        let mut w = AuthorityWitness::resume(other, stamp(3, 7));
+        let mut f = Fake::default();
+        let mut v = ValidatedParenting::new(&mut f, &mut w);
+        let bad = StorageError::InvalidRequest;
+        assert_eq!(v.calendar(query()), Err(bad));
+        assert_eq!(v.receipt(r()), Err(bad));
+        assert_eq!(v.propose(r().base, ex()), Err(bad));
+        assert_eq!(v.resolve(r(), Resolution::Accept), Err(bad));
+        assert_eq!(f.calls, 0);
+    }
+    #[test]
+    fn exhausted_version_keeps_the_witness() {
+        let mut w = AuthorityWitness::resume(S, stamp(3, MAX_STAMP));
+        w.decided(stamp(3, MAX_STAMP));
+        assert_eq!(w.highest(), Some(stamp(3, MAX_STAMP)));
     }
 }
