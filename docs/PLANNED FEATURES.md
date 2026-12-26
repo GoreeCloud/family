@@ -10,8 +10,8 @@ None of this is implemented. Order and gates are in the [roadmap](ROADMAP.md).
 | Real accounts and consent | GoreeCloud Identity, GoreeShield | Two people sign in separately, and withdrawal takes effect on the next request |
 | One child shared by two separate households | Accounts and consent | Neither household can see the other's private records or counts |
 | Service interface | All of the above | Every operation has allowed and refused end-to-end tests |
-| Installable web app, then Android | Service interface, approved screens (the icon is approved) | Works offline without keeping private data that the design does not name; accessibility checked on real devices |
+| Web app with real sign-in and data, then Android | Service interface, and approved drawings of the screens that are still missing | Works offline without keeping private data that the design does not name; accessibility checked on real devices |
 
 Later: timed handoffs with time zones, health and injury history, protected documents, expenses, education, import and export, optional AI. See [FEATURES.md](FEATURES.md#planned).
 
-Internal document revision: rev.3. External document version: 1.0.0. Last edited: 2026-12-26T22:23:50+00:00.
+Internal document revision: rev.4. External document version: 1.0.0. Last edited: 2026-12-26T23:16:01+00:00.

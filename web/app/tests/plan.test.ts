@@ -14,7 +14,7 @@ test('the cycle repeats from its anchor and says nothing before it', () => {
   assert.equal(homeOn(PLAN, PLAN.anchor + 6), 'A');
   assert.equal(homeOn(PLAN, PLAN.anchor + 7), 'B');
   assert.equal(homeOn(PLAN, PLAN.anchor + 14), 'A');
-  assert.throws(() => homeOn(PLAN, PLAN.anchor - 1), RangeError);
+  for (const early of [1, 7, 14, 28]) assert.throws(() => homeOn(PLAN, PLAN.anchor - early), RangeError);
   assert.throws(() => homeOn(PLAN, PLAN.anchor + 0.5), RangeError);
 });
 test('December is as in the approved drawing', () => {

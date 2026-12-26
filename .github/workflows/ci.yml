@@ -92,3 +92,24 @@ jobs:
           FAMILY_POSTGRES_IMAGE="$(docker image inspect --format '{{.Id}}' "$POSTGRES_PINNED")"
           export FAMILY_POSTGRES_IMAGE
           bash test.sh cargo +1.99.1 test --locked --offline --test live -- --ignored --test-threads=1
+
+  web-app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web/app
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node --version
+      - name: Install exactly the locked packages, without their scripts
+        run: npm ci --ignore-scripts --no-fund --no-audit
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - name: Use the finished build in Chrome
+        run: npm run test:browser
+        env:
+          CHROME: /usr/bin/google-chrome
