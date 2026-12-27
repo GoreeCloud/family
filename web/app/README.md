@@ -1,23 +1,32 @@
 # Family web app
 
-The approved **Two homes** screens as an installable web app. **Made-up data only.** It signs nobody in, sends nothing and saves nothing. It is not deployed and not for real family use.
+The approved **Two homes** screens as an installable web app, from the first steps to Settings. **Made-up data only.** It signs nobody in, sends nothing and saves nothing. It is not deployed and not for real family use.
 
-The founder approved the drawings on December 26, 2026. Change a screen only after a new drawing is approved.
+The founder approved both sets of drawings on December 26, 2026. Change a screen only after a new drawing is approved.
 
 ## What works
 
 | Screen | What it does |
 | --- | --- |
-| Sign in | The approved page. Its button opens the made-up family. There is no sign-in yet |
-| Today | Who is where, when that changes, and the next things today. With one home it shows one house |
+| Sign in | The approved page. Its button starts the first steps with the made-up family. There is no sign-in yet |
+| First steps, tips | One home or two, names, how the nights go or painted by hand, and the other parent’s yes. Then four tips next to the real thing, which one tap ends and Support shows again |
+| Today | Who is where, when that changes, and the next things today. With one home it shows one house. A day without plans and a lost connection have their own state |
+| Add an event | One sentence, of which every part can be changed. A new event without a connection waits and says so |
+| Ask for nights, Requests | One run of coming nights at the other home. It can be taken back, and asking changes nothing |
 | Calendar | Every night has the color of the home where the child sleeps, with a count for each. Arrow keys move between days |
-| Request | Now and then side by side. An answer really changes the plan, once |
+| Request | Now and then side by side. An answer really changes the plan, once. After a yes, the child walks to the other home |
 | Lost answer | Asks what happened, and never sends the answer a second time |
 | Child, To do | The week, the facts and the lists of each home |
+| Emergency card, Health, School, Sizes, Papers | Fictional facts. **The call buttons call nobody** and say so |
+| Settings, Profile, Privacy, AI, Support | A list that can be searched. What a browser or this version cannot do is shown as not possible, never as if it worked |
 
 The day rules in [src/plan.ts](src/plan.ts) are those of the Rust core: whole days, a repeating cycle, agreed exceptions that never overlap, and requests that change nothing until the other home accepts. They decide what is shown and are never a permission check.
 
-**Not drawn, so not built:** adding something, settings, the emergency card, and the pages behind Health, School, Sizes and Papers. Their buttons are where the drawings have them and say that this comes next. On a tablet, and for the child and To do on a computer, the approved phone screens are laid out for the width.
+**Moving pictures:** the walk after a yes, and the evening that comes once for each start in dark colors. Each plays once and holds nothing up. Whoever asks their device for less motion sees only the end.
+
+**Not drawn, so not built:** adding a to do or another person, Notifications, Look, About, the bug report, several children, and GoreeCloud Labs. Their buttons say that this comes next. The tips except the calendar one, and the pages on tablets and most of them on a computer, follow the approved phone drawings.
+
+**Known gap:** the screens can show a request to you and one from you at once. The Rust core allows only one open request for a plan. One of the two has to change before the app gets a real service.
 
 ## Offline and updates
 
@@ -35,9 +44,9 @@ Node 24, or 22.18 and later. Nothing is installed with scripts.
     npm run build
     npm run test:browser
 
-The browser test uses the finished build in Chrome: nine widths, light and dark, double text size, touch sizes, both answers, a lost answer, the keyboard, installing, no connection, an update and a withdrawal. Set `CHROME` if the browser is somewhere else.
+The browser test uses the finished build in Chrome: nine widths, light and dark, double text size, split words, touch sizes, adding, asking, both answers, a lost answer, the first steps, tips, settings, both moving pictures, the keyboard, installing, no connection, an update and a withdrawal. Set `CHROME` if the browser is somewhere else.
 
-To see special cases, add `?family=one` for a family with one home, or `?answer=lost` to lose the first answer, before the `#`.
+To see special cases, add one of these before the `#`: `?family=one` for a family with one home, `?answer=lost` to lose the first answer, `?asked=yes` for nights that wait for the other parent, `?today=free` for a day without plans.
 
 ## Outside parts
 
@@ -60,4 +69,4 @@ To see special cases, add `?family=one` for a family with one home, or `?answer=
 
 Packages were checked on December 26, 2026: `npm audit` found no known vulnerability, every package has a checksum, and three reach the browser: React, React DOM and its scheduler.
 
-Internal document revision: rev.1. External document version: 1.0.0. Last edited: 2026-12-26T23:16:01+00:00.
+Internal document revision: rev.2. External document version: 1.0.0. Last edited: 2026-12-27T14:58:55+00:00.
