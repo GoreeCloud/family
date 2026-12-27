@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DemoAnswers, entriesOn, ONE_HOME, PLAN, REQUEST, TODAY, TWO_HOMES } from '../src/demo.ts';
-import { answer, day, effect, homeOn, iso, monthCells, monthOf, nextMove, nights, shiftMonth, weekday, withException } from '../src/plan.ts';
-import { clock, leftToday, list, nearDay } from '../src/words.ts';
+import { called, DemoAnswers, DRAFT, entriesOn, familyFrom, her, ONE_HOME, PLAN, planFrom, she, REQUEST, TODAY, TWO_HOMES } from '../src/demo.ts';
+import { answer, canAsk, cycleOf, day, effect, homeOn, iso, monthCells, monthOf, nextMove, nights, PATTERNS, pick, shiftMonth, weekday, withException } from '../src/plan.ts';
+import { clock, leftToday, list, nearDay, nightsText } from '../src/words.ts';
 
 test('days are exact and refuse what is not a day', () => {
   for (const d of ['2026-02-28', '2028-02-29', '2026-12-31', '1970-01-01']) assert.equal(iso(day(d)), d);
@@ -41,19 +41,19 @@ test('a request changes nothing until the other home accepts it', () => {
   assert.equal(homeOn(now.plan, REQUEST.first), 'A');
   assert.equal(answer(now, 'accept', 'B', TODAY), null, 'nobody accepts their own request');
   assert.equal(answer(now, 'accept', 'A', REQUEST.first), null, 'too late on the day itself');
-  assert.equal(answer({ ...now, plan: { ...PLAN, revision: 2 } }, 'accept', 'A', TODAY), null, 'the plan has changed since');
+  assert.equal(answer({ ...now, plan: { ...PLAN, revision: 3 } }, 'accept', 'A', TODAY), null, 'the plan has changed since');
   const yes = answer(now, 'accept', 'A', TODAY)!;
   assert.equal(homeOn(yes.plan, REQUEST.first), 'B');
   assert.equal(homeOn(yes.plan, REQUEST.first - 1), 'A');
-  assert.equal(yes.plan.revision, 2);
+  assert.equal(yes.plan.revision, 3);
   assert.equal(answer(yes, 'accept', 'A', TODAY), null, 'an answer counts once');
   const no = answer(now, 'decline', 'A', TODAY)!;
   assert.equal(no.plan, PLAN);
   assert.equal(no.request.state, 'declined');
-  assert.equal(PLAN.exceptions.length, 0, 'the plan itself is never changed in place');
+  assert.equal(PLAN.exceptions.length, 1, 'the plan itself is never changed in place');
 });
 test('agreed exceptions never overlap', () => {
-  const plan = { ...withException(PLAN, REQUEST), revision: 1 };
+  const plan = { ...withException(PLAN, REQUEST), revision: 2 };
   assert.equal(answer({ plan, request: REQUEST }, 'accept', 'A', TODAY), null);
 });
 test('the effect is said in plain words', () => {
@@ -64,9 +64,9 @@ test('the effect is said in plain words', () => {
 test('a lost answer counts once and is never sent again', async () => {
   const answers = new DemoAnswers('A', true);
   assert.equal(await answers.answer('accept'), 'unsure');
-  assert.equal(answers.current().plan.revision, 2, 'it did count');
+  assert.equal(answers.current().plan.revision, 3, 'it did count');
   assert.equal(await answers.look(), 'done');
-  assert.equal(answers.current().plan.revision, 2, 'looking changes nothing');
+  assert.equal(answers.current().plan.revision, 3, 'looking changes nothing');
   assert.equal(await answers.answer('accept'), 'refused');
 });
 test('made-up entries are in order and swimming is on Saturdays', () => {
@@ -83,4 +83,63 @@ test('words', () => {
   assert.equal(leftToday(12), '12 things left for you today');
   assert.equal(nearDay(TODAY + 2, TODAY), 'Monday');
   assert.equal(nearDay(TODAY + 9, TODAY), 'Jan 4');
+});
+test('nights are picked as one run', () => {
+  let run = pick(null, 10);
+  assert.deepEqual(run, { first: 10, last: 10 });
+  run = pick(run, 11); run = pick(run, 9);
+  assert.deepEqual(run, { first: 9, last: 11 });
+  assert.deepEqual(pick(run, 9), { first: 10, last: 11 });
+  assert.deepEqual(pick(run, 11), { first: 9, last: 10 });
+  assert.deepEqual(pick(run, 10), { first: 10, last: 10 }, 'a night in the middle starts again');
+  assert.deepEqual(pick(run, 20), { first: 20, last: 20 });
+  assert.equal(pick({ first: 5, last: 5 }, 5), null);
+});
+test('only coming nights at the other home can be asked for', () => {
+  assert.equal(canAsk(PLAN, 'A', TODAY, TODAY), false);
+  assert.equal(canAsk(PLAN, 'A', TODAY + 1, TODAY), false, 'already yours');
+  assert.equal(canAsk(PLAN, 'A', TODAY + 2, TODAY), true);
+  assert.equal(canAsk(PLAN, 'B', TODAY + 1, TODAY), true);
+  assert.equal(canAsk(PLAN, 'B', TODAY - 1, TODAY), false, 'over');
+});
+test('a painted plan is two whole weeks', () => {
+  for (const p of Object.values(PATTERNS)) assert.equal(cycleOf(p).length, 14);
+  for (const wrong of ['', 'AB', 'A'.repeat(15), `${'A'.repeat(13)}C`]) assert.throws(() => cycleOf(wrong), RangeError);
+  const plan = planFrom({ ...DRAFT, pattern: 'own', own: 'BAAAAAAAAAAAAB' });
+  assert.equal(homeOn(plan, day('2027-01-04')), 'B');
+  assert.equal(homeOn(plan, day('2027-01-05')), 'A');
+  assert.equal(homeOn(plan, day('2027-01-17')), 'B');
+});
+test('a new plan keeps the made-up request only while it means something', () => {
+  const answers = new DemoAnswers('A');
+  answers.restart(planFrom(DRAFT));
+  assert.equal(answers.current().request.state, 'pending');
+  assert.equal(answers.current().request.baseRevision, answers.current().plan.revision);
+  answers.restart(planFrom({ ...DRAFT, pattern: 'own', own: 'AAAAAABBBBBBBB' }));
+  assert.equal(homeOn(answers.current().plan, REQUEST.first), 'B');
+  assert.equal(answers.current().request.state, 'withdrawn');
+});
+test('names from the setup replace the made-up ones, and only whole names', () => {
+  const family = familyFrom({ ...DRAFT, child: 'Leo', other: 'Ada' });
+  assert.equal(called(family, 'Mia and Jo, not Jonas'), 'Leo and Ada, not Jonas');
+  assert.equal(called(familyFrom({ ...DRAFT, child: 'Jo', other: 'Mia' }), 'Mia and Jo'), 'Jo and Mia', 'swapped, not doubled');
+  assert.equal(called(familyFrom({ ...DRAFT, child: '$&' }), 'Mia'), '$&');
+  assert.equal(she(family), 'Leo');
+  assert.equal(her(TWO_HOMES), 'Her');
+});
+test('added events repeat only from their first day and say when they are not sent', () => {
+  const e = { day: TODAY + 4, time: '15:30', title: 'Chess', along: 'Sam', weekly: true, unsent: true };
+  const on = (d: number, x = e) => entriesOn(TWO_HOMES, d, [x]).filter((y) => y.title === 'Chess');
+  assert.equal(on(TODAY - 3).length, 0);
+  assert.equal(on(TODAY + 4)[0]?.note, 'You added this, not sent yet');
+  assert.equal(on(TODAY + 11).length, 1);
+  assert.equal(on(TODAY + 12).length, 0);
+  assert.equal(on(TODAY + 11, { ...e, weekly: false }).length, 0);
+  assert.equal(on(TODAY + 4, { ...e, unsent: false, along: '' })[0]?.note, 'Alone');
+});
+test('runs of nights in words', () => {
+  assert.equal(nightsText(TODAY, TODAY), 'on December 26');
+  assert.equal(nightsText(TODAY, TODAY + 1), 'on December 26 and 27');
+  assert.equal(nightsText(TODAY + 5, TODAY + 6), 'on December 31 and January 1');
+  assert.equal(nightsText(TODAY, TODAY + 2), 'from December 26 to December 28');
 });

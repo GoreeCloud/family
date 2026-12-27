@@ -19,6 +19,12 @@ export function clock(time: string): { shown: string; spoken: string } {
   const shown = `${h % 12 || 12}:${String(m).padStart(2, '0')}`;
   return { shown, spoken: `${shown} ${h < 12 ? 'AM' : 'PM'}` };
 }
+export const longDate = format({ month: 'long', day: 'numeric' });
+export const lower = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
+export const upper = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+/** One night, two, or a run of them. */
+export const nightsText = (first: Day, last: Day): string =>
+  first === last ? `on ${longDate(first)}` : last - first === 1 ? `on ${longDate(first)} and ${longDate(last).replace(`${monthName(first)} `, '')}` : `from ${longDate(first)} to ${longDate(last)}`;
 export const of = (name: string): string => `${name}’s`;
 export const list = (names: readonly string[]): string =>
   names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
