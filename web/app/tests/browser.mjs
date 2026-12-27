@@ -50,6 +50,8 @@ const measure = () => {
     wide: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     small: controls.filter((e) => { const b = e.getBoundingClientRect(); return b.width < 24 || b.height < 24 || (!e.classList.contains('night') && !e.matches('input') && b.height < 43.5); }).map((e) => e.textContent || e.ariaLabel),
     nameless: controls.filter((e) => !(e.ariaLabel || e.textContent.trim() || e.closest('label') || (e.id && document.querySelector(`label[for="${e.id}"]`)))).length,
+    // A word that goes on in the next line was squeezed.
+    split: [...document.querySelectorAll('h1, h2, h3, p, strong, small, label, dt, .button, .chip, .facts span')].filter((e) => visible(e) && !e.closest('.sr')).flatMap((e) => [...e.childNodes].filter((n) => n.nodeType === 3).flatMap((n) => [...n.data.matchAll(/[^\s-]+/g)].filter((w) => { const r = document.createRange(); r.setStart(n, w.index); r.setEnd(n, w.index + w[0].length); const tops = [...r.getClientRects()].map((x) => Math.round(x.top)); return Math.max(...tops) - Math.min(...tops) > 8; }).map((w) => w[0]))),
     cut: [...document.querySelectorAll('h1, h2, h3, p, strong, small, .button, .night, .chip, .facts span')].filter((e) => visible(e) && !e.closest('.sr') && e.clientWidth && (e.scrollWidth > e.clientWidth + 1)).map((e) => e.textContent),
     heads: document.querySelectorAll('h1').length, mains: document.querySelectorAll('main').length,
     font: document.fonts.check('700 16px Figtree'),
@@ -73,7 +75,7 @@ try {
         const m = await w.page.evaluate(measure);
         const where = `${place} at ${width} ${colorScheme}${large ? ' with large text' : ''}`;
         ok(m.wide <= 0, `${where}: ${m.wide}px too wide`);
-        same(m.cut, [], `${where}: cut off`); same(m.small, [], `${where}: too small to touch`);
+        same(m.cut, [], `${where}: cut off`); same(m.split, [], `${where}: a word is split`); same(m.small, [], `${where}: too small to touch`);
         same([m.heads, m.mains, m.nameless, m.ids], [1, 1, 0, 0], `${where}: structure`);
         ok(m.font && m.pictures, `${where}: typeface and pictures`);
       }

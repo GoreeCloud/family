@@ -516,3 +516,17 @@ main:is(.requests, .settings).column { padding-bottom: 2.5rem; }
   .pace { animation: pace .5s .5s ease-in-out 9; }
   .arrives { animation: comes .7s 4.5s ease-in-out both; }
 }
+
+/* Very large text: words get the whole width, and titles stand above a picture and never on it. */
+@media (max-width: 17em) {
+  .sentence { font-size: min(2.0625rem, 11.5vw); }
+  .requests .name { order: 1; flex: 1 0 100%; }
+  .nights { width: auto; flex: 1; }
+  .switches button { flex-wrap: wrap; }
+  .switches .name { flex: 1 0 100%; }
+  .pictured { display: flex; flex-direction: column; }
+  .pictured > .over { position: static; order: -1; padding: calc(1rem + env(safe-area-inset-top)) .5rem .75rem; }
+  .home-choice { display: flex; flex-direction: column; }
+  .home-choice strong { position: static; order: -1; align-self: flex-start; text-align: left; padding: 1rem 3.5rem .5rem 1rem; }
+  .home-choice .tick { right: .75rem; }
+}
