@@ -35,12 +35,13 @@ const nearAndFar = (p: Palette, at: Slot): [HouseColors, HouseColors] => at === 
 const palette = (dark: boolean) => (dark ? EVENING : MORNING);
 const PERSON = '#4A2A5E';
 
-function House({ x, y, size, colors, child, glow }: { x: number; y: number; size: number; colors: HouseColors; child?: boolean; glow?: string }) {
+/** With `off`, the window starts in that color and the light comes on: first the window, then the loft, then the child. */
+function House({ x, y, size, colors, child, glow, off }: { x: number; y: number; size: number; colors: HouseColors; child?: boolean | undefined; glow?: string; off?: string | undefined }) {
   const id = useId();
   const c = colors;
   return (
     <>
-      {child && glow && <ellipse cx={x} cy={y - 34 * size} rx={104 * size} ry={80 * size} fill={glow} />}
+      {child && glow && <ellipse className={off && 'comes glow'} cx={x} cy={y - 34 * size} rx={104 * size} ry={80 * size} fill={glow} />}
       <g transform={`translate(${x} ${y}) scale(${size})`}>
         <defs>
           <linearGradient id={`${id}w`}><stop stopColor={c.wall} /><stop offset="1" stopColor={c.wall2} /></linearGradient>
@@ -49,9 +50,10 @@ function House({ x, y, size, colors, child, glow }: { x: number; y: number; size
         <rect x="24" y="-118" width="15" height="34" rx="3" fill={c.roof2} />
         <path d="M-54 2V-66L0-110L54-66V2z" fill={`url(#${id}w)`} />
         <path d="M-66-60L0-114L66-60" fill="none" stroke={`url(#${id}r)`} strokeWidth="15" strokeLinecap="round" strokeLinejoin="round" />
-        <rect x="-42" y="-56" width="38" height="42" rx="7" fill={c.window} />
-        {child && <g transform="translate(-23 -6)" fill={PERSON}><circle cy="-39" r="8" /><path d="M-14-8v-6a14 13 0 0 1 28 0v6z" /></g>}
-        <path d="M12 2V-32a13 13 0 0 1 26 0V2z" fill={c.roof2} /><circle cx="33" cy="-15" r="2" fill={c.window} /><circle cy="-80" r="8" fill={c.window} />
+        {off && <><rect x="-42" y="-56" width="38" height="42" rx="7" fill={off} /><circle cy="-80" r="8" fill={off} /></>}
+        <rect className={off && 'comes lamp'} x="-42" y="-56" width="38" height="42" rx="7" fill={c.window} />
+        {child && <g className={off && 'comes peek'}><g transform="translate(-23 -6)" fill={PERSON}><circle cy="-39" r="8" /><path d="M-14-8v-6a14 13 0 0 1 28 0v6z" /></g></g>}
+        <path d="M12 2V-32a13 13 0 0 1 26 0V2z" fill={c.roof2} /><circle cx="33" cy="-15" r="2" fill={c.window} /><circle className={off && 'comes loft'} cy="-80" r="8" fill={c.window} />
       </g>
     </>
   );
@@ -68,36 +70,44 @@ const Light = ({ dark, x, y }: { dark: boolean; x: number; y: number }) => dark
   ? <path transform={`translate(${x} ${y})`} d="M8-22a23 23 0 1 0 14 34a19 19 0 0 1-14-34z" fill="#FFE6C2" />
   : <circle cx={x} cy={y} r="24" fill="#FFE08A" />;
 
-function Frame({ dark, label, box, skyHeight, className, crop = 'xMidYMin meet', children }: { dark: boolean; label: string; box: readonly [number, number, number]; skyHeight: number; className: string; crop?: string; children: (ids: { hill: (n: number) => string; glow: string }) => ReactNode }) {
+/** Without a label it is decoration. An `open` scene goes on beyond its sides, for windows that are wider than the drawing. */
+function Frame({ dark, label, box, skyHeight, className, crop = 'xMidYMin meet', open, children }: { dark: boolean; label: string; open?: boolean; box: readonly [number, number, number]; skyHeight: number; className: string; crop?: string; children: (ids: { hill: (n: number) => string; glow: string }) => ReactNode }) {
   const id = useId();
   const p = palette(dark);
   const [width, height, top] = box;
   return (
-    <svg className={`scene ${className}`} role="img" aria-label={label} viewBox={`0 ${top} ${width} ${height}`} preserveAspectRatio={crop}>
+    <svg className={`scene ${className}${open ? ' open' : ''}`} {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })} viewBox={`0 ${top} ${width} ${height}`} preserveAspectRatio={crop}>
       <defs>
-        <linearGradient id={`${id}s`} x2="0" y2="1">{p.sky.map((c, i) => <stop key={c} offset={[0, 0.45, 0.78, 1][i]} stopColor={c} />)}</linearGradient>
+        <linearGradient id={`${id}s`} gradientUnits="userSpaceOnUse" x2="0" y1={top} y2={top + skyHeight}>{p.sky.map((c, i) => <stop key={c} offset={[0, 0.45, 0.78, 1][i]} stopColor={c} />)}</linearGradient>
         <radialGradient id={`${id}g`}><stop stopColor={p.glow} stopOpacity={p.glowStrength} /><stop offset="1" stopColor="#FFD98A" stopOpacity="0" /></radialGradient>
-        {p.hills.map(([a, b], i) => <linearGradient key={a} id={`${id}h${i}`} x2="0" y2="1"><stop stopColor={a} /><stop offset="1" stopColor={b} /></linearGradient>)}
+        {p.hills.map(([a, b], i) => <linearGradient key={a} id={`${id}h${i}`} {...(open ? { gradientUnits: 'userSpaceOnUse' as const, y1: [290, 335, 416][i], y2: 560 } : { y2: 1 })} x2="0"><stop stopColor={a} /><stop offset="1" stopColor={b} /></linearGradient>)}
       </defs>
-      <rect y={top} width={width} height={skyHeight} fill={`url(#${id}s)`} />
+      <rect x={open ? -SIDE : 0} y={open ? top - SIDE : top} width={open ? width + 2 * SIDE : width} height={open ? skyHeight + SIDE : skyHeight} fill={`url(#${id}s)`} />
       {children({ hill: (n) => `url(#${id}h${n})`, glow: `url(#${id}g)` })}
     </svg>
   );
 }
-function Hills({ dark, hill, far, path = true, children }: { dark: boolean; hill: (n: number) => string; far?: HouseColors | null; path?: boolean; children?: ReactNode }) {
+const SIDE = 1400;
+const HILLS = ['C70 286 150 296 220 318S340 330 390 296', 'C90 360 170 372 240 352S350 326 390 338', 'C60 408 130 414 200 432S330 456 390 430'] as const;
+/** Each hill, and the same one going on at both sides. */
+const CLOSED = [`M0 330${HILLS[0]}V560H0z`, `M0 392${HILLS[1]}V560H0z`, `M0 424${HILLS[2]}V560H0z`] as const;
+const OPEN = [`M-1400 300C-600 420-70 374 0 330${HILLS[0]}C440 262 800 250 1790 320V560H-1400z`, `M-1400 390C-600 330-90 424 0 392${HILLS[1]}C430 350 800 420 1790 360V560H-1400z`, `M-1400 430C-600 470-60 440 0 424${HILLS[2]}C450 404 800 440 1790 424V560H-1400z`] as const;
+function Hills({ dark, hill, far, path = true, open, behind, lit, children }: { open?: boolean; behind?: ReactNode; lit?: ReactNode; dark: boolean; hill: (n: number) => string; far?: HouseColors | null; path?: boolean; children?: ReactNode }) {
   const p = palette(dark);
+  const hills = open ? OPEN : CLOSED;
   return (
     <>
-      <path d="M0 330C70 286 150 296 220 318S340 330 390 296V560H0z" fill={hill(0)} />
-      {far !== null && <House x={306} y={338} size={0.62} colors={far ?? p.second} />}
-      <path d="M0 392C90 360 170 372 240 352S350 326 390 338V560H0z" fill={hill(1)} />
+      {behind}
+      <path d={hills[0]} fill={hill(0)} />
+      {far !== null && <House x={306} y={338} size={0.62} colors={far ?? p.second} />}{lit}
+      <path d={hills[1]} fill={hill(1)} />
       {path && <path d="M300 344C250 366 330 384 262 404S190 420 176 446" fill="none" stroke={p.path} strokeWidth="7" strokeLinecap="round" strokeDasharray="1 15" />}
-      <path d="M0 424C60 408 130 414 200 432S330 456 390 430V560H0z" fill={hill(2)} />
+      <path d={hills[2]} fill={hill(2)} />
       {children}
     </>
   );
 }
-function WideHills({ dark, hill, glow, at, home }: { dark: boolean; hill: (n: number) => string; glow: string; at: Slot; home: readonly boolean[] | undefined }) {
+function WideHills({ dark, hill, glow, at, home, still, wakes }: { still?: boolean | undefined; wakes?: boolean | undefined; dark: boolean; hill: (n: number) => string; glow: string; at: Slot; home: readonly boolean[] | undefined }) {
   const p = palette(dark);
   const [near, far] = nearAndFar(p, at);
   return (
@@ -107,29 +117,32 @@ function WideHills({ dark, hill, glow, at, home }: { dark: boolean; hill: (n: nu
       <path d="M0 560C220 500 420 530 620 500S800 470 960 480V800H0z" fill={hill(1)} />
       {!home && <path d="M752 482C640 520 800 552 640 582S470 606 430 640" fill="none" stroke={p.path} strokeWidth="10" strokeLinecap="round" strokeDasharray="1 22" />}
       <path d="M0 620C160 590 330 600 520 632S800 680 960 640V800H0z" fill={hill(2)} />
-      {home ? <g transform="translate(145 -40) scale(1.6)"><OneHouse dark={dark} glow={glow} home={home} /></g> : <House x={300} y={622} size={1.8} colors={near} child glow={glow} />}
+      {home ? <g transform="translate(145 -40) scale(1.6)"><OneHouse dark={dark} glow={glow} home={home} /></g> : <House x={300} y={622} size={1.8} colors={still ? { ...near, window: p.second.window } : near} child={!still} glow={glow} off={wakes ? p.second.window : undefined} />}
     </>
   );
 }
 interface SceneProps { dark: boolean; label: string }
-export function TodayScene({ dark, label, at }: SceneProps & { at: Slot }) {
-  const [near, far] = nearAndFar(palette(dark), at);
+/** For the moment that evening comes: `still` is the day before the light is on, `wakes` is the evening when it comes on. */
+interface Dusk { still?: boolean | undefined; wakes?: boolean | undefined }
+export function TodayScene({ dark, label, at, still, wakes }: SceneProps & Dusk & { at: Slot }) {
+  const p = palette(dark);
+  const [near, far] = nearAndFar(p, at);
   return (
     <Frame dark={dark} label={label} box={[390, 560, 0]} skyHeight={440} className="tall">
       {({ hill, glow }) => <>
         {dark ? <Stars /> : <><Light dark={false} x={318} y={196} /><Cloud x={210} y={240} size={0.8} color="#fff" opacity={0.75} /><Cloud x={70} y={214} size={0.6} color="#fff" opacity={0.6} /></>}
-        <Hills dark={dark} hill={hill} far={far}><House x={108} y={424} size={1.12} colors={near} child glow={glow} /></Hills>
+        <Hills dark={dark} hill={hill} far={far}><House x={108} y={424} size={1.12} colors={still ? { ...near, window: p.second.window } : near} child={!still} glow={glow} off={wakes ? p.second.window : undefined} /></Hills>
       </>}
     </Frame>
   );
 }
 /** For a computer and, centered, for a tablet. With `home` it shows one house. */
-export function WideScene({ dark, label, moon, at = 'A', home, centered }: SceneProps & { moon?: boolean; at?: Slot; home?: readonly boolean[] | undefined; centered?: boolean }) {
+export function WideScene({ dark, label, moon, at = 'A', home, centered, still, wakes }: SceneProps & Dusk & { moon?: boolean; at?: Slot; home?: readonly boolean[] | undefined; centered?: boolean }) {
   return (
     <Frame dark={dark} label={label} box={[960, 800, 0]} skyHeight={640} className="wide" crop={centered ? 'xMidYMax slice' : 'xMinYMax slice'}>
       {({ hill, glow }) => <>
         {dark ? <><Stars dx={2.4} dy={70} from={420} />{moon && <Light dark x={620} y={190} />}</> : centered ? <><Light dark={false} x={800} y={270} /><Cloud x={530} y={370} size={1} color="#fff" opacity={0.75} /></> : <><Light dark={false} x={640} y={250} /><Cloud x={470} y={300} size={1.3} color="#fff" opacity={0.75} /><Cloud x={790} y={240} size={1} color="#fff" opacity={0.6} /></>}
-        <WideHills dark={dark} hill={hill} glow={glow} at={at} home={home} />
+        <WideHills dark={dark} hill={hill} glow={glow} at={at} home={home} still={still} wakes={wakes} />
       </>}
     </Frame>
   );
@@ -215,6 +228,127 @@ export function ChildWindow({ dark, label }: SceneProps) {
       <rect x="212" y="42" width="150" height="172" rx="22" fill={dark ? '#3E2357' : '#9C3D69'} /><rect x="224" y="54" width="126" height="148" rx="13" fill={`url(#${id})`} />
       <g clipPath={`url(#${id}c)`} fill={PERSON}><circle cx="287" cy="124" r="25" /><path d="M239 210v-14a48 42 0 0 1 96 0v14z" /><path d="M224 54h42c-2 34-16 56-42 66zM350 54h-42c2 34 16 56 42 66z" fill="#F6A07E" /></g>
       <rect x="200" y="206" width="174" height="15" rx="7.5" fill={dark ? '#2F1A47' : '#7E2B57'} />
+    </svg>
+  );
+}
+/** A small window with somebody in it, or dark when they are not part of it. */
+export function Person({ dark, size, on = true, child }: { dark: boolean; size: number; on?: boolean; child?: boolean }) {
+  const p = palette(dark);
+  const id = useId();
+  return (
+    <svg className="person" aria-hidden="true" width={size} height={Math.round(size * 1.18)} viewBox="0 0 80 94">
+      <clipPath id={id}><rect x="7" y="7" width="66" height="80" rx="8" /></clipPath>
+      <rect width="80" height="94" rx="14" fill={dark ? '#3E2357' : '#9C3D69'} /><rect x="7" y="7" width="66" height="80" rx="8" fill={on ? '#FFD36E' : p.second.window} />
+      {on && <g clipPath={`url(#${id})`}><g transform={`translate(40 88) scale(${child ? 0.8 : 1})`} fill={PERSON}><circle cy="-46" r="14.5" /><path d="M-28 0v-8a28 25 0 0 1 56 0v8z" /></g></g>}
+    </svg>
+  );
+}
+const Walker = () => <><circle cy="-41" r="10" /><path d="M-15 0v-10a15 16 0 0 1 30 0V0z" /></>;
+/** Plays once: the child walks to the other home, the light goes out here and comes on there. Without motion it shows the end. */
+export function WalkScene({ dark, label }: SceneProps) {
+  const p = palette(dark);
+  const [x, y, size] = [306, 338, 0.62];
+  return (
+    <Frame dark={dark} label={label} box={[390, 560, 0]} skyHeight={440} className="walk" open>
+      {({ hill, glow }) => <>
+        {dark ? <Stars /> : <><Light dark={false} x={60} y={200} /></>}
+        <Hills dark={dark} hill={hill} open behind={<ellipse className="arrives" cx={x} cy={317} rx={78} ry={58} fill={glow} />}
+          lit={<g className="arrives"><g transform={`translate(${x} ${y}) scale(${size})`}>
+            <rect x="-42" y="-56" width="38" height="42" rx="7" fill={p.first.window} /><circle cy="-80" r="8" fill={p.first.window} />
+            <g transform="translate(-23 -6)" fill={PERSON}><circle cy="-39" r="8" /><path d="M-14-8v-6a14 13 0 0 1 28 0v6z" /></g></g></g>}>
+          <House x={84} y={424} size={0.86} colors={p.first} />
+          <g className="leaves" transform="translate(84 424) scale(.86)" fill={p.second.window}><rect x="-42" y="-56" width="38" height="42" rx="7" /><circle cy="-80" r="8" /></g>
+          <g className="walker" fill={p.walker}><g className="pace"><Walker /></g></g>
+        </Hills>
+      </>}
+    </Frame>
+  );
+}
+export function LetterScene({ dark, label }: SceneProps) {
+  const p = palette(dark);
+  return (
+    <Frame dark={dark} label={label} box={[390, 470, 90]} skyHeight={350} className="letter" open>
+      {({ hill, glow }) => <>
+        {dark ? <Stars /> : <Light dark={false} x={70} y={190} />}
+        <Hills dark={dark} hill={hill} open far={{ ...p.second, window: p.first.window }}>
+          <House x={96} y={424} size={1} colors={p.first} child glow={glow} />
+          <g transform="translate(236 372) rotate(-8)"><rect x="-29" y="-20" width="58" height="40" rx="7" fill={p.letter} stroke="#8E3F6B" strokeWidth="3" /><path d="M-26-16L0 5L26-16" fill="none" stroke="#8E3F6B" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" /></g>
+        </Hills>
+      </>}
+    </Frame>
+  );
+}
+/** One of the two answers to "Where does your child sleep?" */
+export function HomesPicture({ dark, two }: { dark: boolean; two: boolean }) {
+  const id = useId();
+  const p = palette(dark);
+  const h = p.hills;
+  const side = 'H1790V482H-1400V';
+  return (
+    <svg className="scene open" aria-hidden="true" viewBox="0 246 390 236" preserveAspectRatio="xMidYMax meet">
+      <defs><radialGradient id={id}><stop stopColor={p.glow} stopOpacity={p.glowStrength} /><stop offset="1" stopColor="#FFD98A" stopOpacity="0" /></radialGradient></defs>
+      {two ? <>
+        <path d={`M0 392C120 350 250 380 390 346${side}392z`} fill={h[0]?.[0]} /><House x={300} y={384} size={0.7} colors={p.second} />
+        <path d={`M0 430C120 396 260 420 390 384${side}430z`} fill={h[1]?.[0]} />
+        <path d="M290 390C262 410 250 420 188 432" fill="none" stroke={p.path} strokeWidth="7" strokeLinecap="round" strokeDasharray="1 15" />
+        <House x={116} y={448} size={1.02} colors={p.first} child glow={`url(#${id})`} /><path d={`M0 458C120 440 260 448 390 440${side}458z`} fill={h[2]?.[0]} />
+      </> : <>
+        <path d={`M0 420C120 384 260 392 390 412${side}420z`} fill={h[0]?.[1]} /><House x={196} y={428} size={1.05} colors={p.second} /><path d={`M0 440C120 420 260 424 390 442${side}440z`} fill={h[1]?.[1]} />
+      </>}
+    </svg>
+  );
+}
+const MEADOW = 'M0 306C120 288 280 292 390 312C520 334 900 300 1790 316V380H-1400V316C-700 340-120 324 0 306z';
+function Low({ dark, label, sky, children }: SceneProps & { sky: number; children: ReactNode }) {
+  return (
+    <Frame dark={dark} label={label} box={[390, 380, 0]} skyHeight={sky} className="low" open>
+      {() => children}
+    </Frame>
+  );
+}
+export function SchoolScene({ dark, label }: SceneProps) {
+  const p = palette(dark);
+  const c = p.first;
+  const id = useId();
+  return (
+    <Low dark={dark} label={label} sky={330}>
+      <defs><linearGradient id={id} gradientUnits="userSpaceOnUse" x2="0" y1="295" y2="380"><stop stopColor={p.hills[2]?.[0]} /><stop offset="1" stopColor={p.hills[2]?.[1]} /></linearGradient></defs>
+      {dark ? <Stars dy={-100} /> : <Cloud x={300} y={120} size={0.7} color="#fff" opacity={0.75} />}
+      <path d="M0 286C90 262 250 262 390 290C520 316 900 280 1790 300V380H-1400V300C-700 330-90 310 0 286z" fill={p.hills[0]?.[0]} /><path d={MEADOW} fill={`url(#${id})`} />
+      <g transform="translate(195 300)">
+        <path d="M-3-192v34" stroke={c.roof2} strokeWidth="5" /><path d="M0-192h34l-9 10l9 10H0z" fill={dark ? '#FFC59A' : '#5B3691'} />
+        <rect x="-135" y="-84" width="270" height="84" fill={c.wall2} /><path d="M-46 0V-112L0-150L46-112V0z" fill={c.wall} />
+        <path d="M-60-106L0-156L60-106" fill="none" stroke={c.roof} strokeWidth="16" strokeLinecap="round" strokeLinejoin="round" /><path d="M-142-86H-52M52-86H142" stroke={c.roof} strokeWidth="14" strokeLinecap="round" />
+        <circle cy="-98" r="17" fill="#fff" /><path d="M0-107v9l7 5" fill="none" stroke={c.roof2} strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+        {[-122, -84, 56, 94].map((x) => <rect key={x} x={x} y="-62" width="28" height="34" rx="5" fill={c.window} />)}<path d="M-19 0v-34a19 19 0 0 1 38 0V0z" fill={c.roof2} />
+      </g>
+    </Low>
+  );
+}
+export function SizesScene({ dark, label, shirt, trousers, jacket }: SceneProps & { shirt: string; trousers: string; jacket: string }) {
+  const p = palette(dark);
+  const id = useId();
+  const line = dark ? '#FFE6C2' : '#7E2B57';
+  const words = (x: number, y: number, text: string, fill: string) => <text x={x} y={y} fill={fill}>{text}</text>;
+  return (
+    <Low dark={dark} label={label} sky={340}>
+      <defs><linearGradient id={id} gradientUnits="userSpaceOnUse" x2="0" y1="285" y2="380"><stop stopColor={p.hills[2]?.[0]} /><stop offset="1" stopColor={p.hills[2]?.[1]} /></linearGradient></defs>
+      {dark ? <Stars dy={-120} /> : <Cloud x={318} y={84} size={0.7} color="#fff" opacity={0.7} />}
+      <path d="M-1400 60C-600 80-105 74-5 118C100 150 290 150 395 112C510 70 900 90 1790 60" fill="none" stroke={line} strokeWidth="3.5" />
+      <path d="M42 134l-26 20l14 26l14-8v66h56v-66l14 8l14-26l-26-20h-14a14 12 0 0 1-32 0z" fill={dark ? '#FFC59A' : '#C4577C'} />{words(72, 214, shirt, dark ? '#2A1740' : '#fff')}
+      <path d="M150 142h64l6 104h-26l-10-66l-10 66h-28z" fill={dark ? '#8D7CC2' : '#7A5AAE'} />{words(182, 176, trousers, '#fff')}
+      <path d="M262 138l-28 22l14 30l14-9v72h30v-114zM296 139v114h30v-72l14 9l14-30l-28-22z" fill={dark ? '#E27F8A' : '#E08A5C'} />{words(294, 226, jacket, '#2A1740')}
+      {[[44, 132], [100, 137], [156, 143], [208, 143], [262, 139], [326, 131]].map(([x = 0, y = 0]) => <rect key={x} x={x - 3} y={y - 9} width="6" height="18" rx="3" fill={line} />)}
+      <path d="M0 300C110 278 270 282 390 304C520 328 900 296 1790 310V380H-1400V310C-700 336-110 322 0 300z" fill={`url(#${id})`} />
+    </Low>
+  );
+}
+export function PapersPicture({ dark }: { dark: boolean }) {
+  return (
+    <svg className="papers-picture" aria-hidden="true" viewBox="0 0 342 150">
+      <g transform="rotate(-6 120 80)"><rect x="66" y="14" width="104" height="120" rx="8" fill={dark ? '#C9BFE6' : '#D9CEF2'} /></g><g transform="rotate(5 220 80)"><rect x="168" y="12" width="104" height="120" rx="8" fill={dark ? '#FFD9B0' : '#FFD3A8'} /></g>
+      <rect x="118" y="8" width="104" height="126" rx="8" fill={dark ? '#FFE9D2' : '#FFFFFF'} stroke="#EBDCE2" strokeWidth={dark ? 0 : 2} /><path d="M136 34h68M136 50h48" stroke={PERSON} strokeWidth="6" strokeLinecap="round" /><circle cx="170" cy="84" r="17" fill={dark ? '#F8B08C' : '#E08A5C'} />
+      <path d="M34 92h274v46a12 12 0 0 1-12 12H46a12 12 0 0 1-12-12z" fill={dark ? '#5A4C97' : '#5B3691'} /><rect x="146" y="108" width="50" height="12" rx="6" fill={dark ? '#FFC59A' : '#FFD3A8'} />
     </svg>
   );
 }

@@ -18,7 +18,7 @@ export interface ChangeRequest extends Exception {
   readonly sequence: number;
   readonly baseRevision: number;
   readonly proposer: Slot;
-  readonly state: 'pending' | 'accepted' | 'declined';
+  readonly state: 'pending' | 'accepted' | 'declined' | 'withdrawn';
 }
 export interface Agreement { readonly plan: Plan; readonly request: ChangeRequest }
 
@@ -81,13 +81,32 @@ export function monthCells(plan: Plan, m: Month): MonthCell[] {
   });
 }
 export const nights = (cells: readonly MonthCell[], slot: Slot): number => cells.filter((c) => c.inside && c.home === slot).length;
+/** The two weeks that a family can start with. */
+export const PATTERNS = { week: 'AAAAAAABBBBBBB', twoTwoThree: 'AABBAAABBAABBB', weekend: 'BBBBAAABBBBBBB' } as const;
+export const cycleOf = (text: string): Slot[] => {
+  if (!/^[AB]{14}$/.test(text)) throw new RangeError('Not two weeks');
+  return [...text] as Slot[];
+};
+/** Adds a night to the end of a run, takes one away from its ends, or starts again. A request is always one run of nights. */
+export function pick(run: { first: Day; last: Day } | null, d: Day): { first: Day; last: Day } | null {
+  if (!run) return { first: d, last: d };
+  const { first, last } = run;
+  if (d === first && d === last) return null;
+  if (d === first) return { first: first + 1, last };
+  if (d === last) return { first, last: last - 1 };
+  if (d === first - 1) return { first: d, last };
+  if (d === last + 1) return { first, last: d };
+  return { first: d, last: d };
+}
+/** Whether this person can ask for that night: it is still to come and in the other home. */
+export const canAsk = (plan: Plan, actor: Slot, d: Day, today: Day): boolean => d > today && homeOn(plan, d) !== actor;
 /** What a request would change, in plain words. */
-export function effect(plan: Plan, r: Exception): string {
+export function effect(plan: Plan, r: Exception, who = 'She'): string {
   const n = r.last - r.first + 1;
   const many = n === 1 ? 'one night' : `${n} nights`;
   const before = homeOn(plan, r.first - 1);
   const after = homeOn(plan, r.last + 1);
-  if (before !== r.slot && after === r.slot) return `She would go ${many} earlier.`;
-  if (before === r.slot && after !== r.slot) return `She would stay ${many} longer.`;
-  return `She would be there for ${many}.`;
+  if (before !== r.slot && after === r.slot) return `${who} would go ${many} earlier.`;
+  if (before === r.slot && after !== r.slot) return `${who} would stay ${many} longer.`;
+  return `${who} would be there for ${many}.`;
 }

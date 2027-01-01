@@ -2,6 +2,25 @@
 
 Nothing has been released or deployed. All entries describe synthetic, experimental source.
 
+## 2026-12-27 — The missing screens of the web app
+
+**Added**
+
+- First steps for a new family, four tips, adding an event, asking for nights, all requests, the emergency card, Health, School, Sizes, Papers, Settings with Profile, Privacy, AI and Support, a day without plans, and a lost connection. Made-up data only.
+- Two moving pictures: the walk to the other home after a yes, and the evening that comes. Each plays once, and is still for whoever wants less motion.
+- Wider layouts of the child and To do for computers.
+
+**Changed**
+
+- Signing in now starts the first steps. A yes now shows what was agreed before the calendar opens.
+- One agreed night in November is part of the made-up plan, so that the record of it and the calendar say the same.
+
+**Checks**
+
+- Unit tests grew to 17 for the day rules, and there are more than 5,000 checks of the finished build in Chrome. A new check finds words that very large text would split.
+
+**Honest limits:** the emergency buttons call nobody, AI is off and takes no key, and a browser cannot block screenshots. The page says so in each place. The list of what is still missing is in the [web app](../web/app/README.md).
+
 ## 2026-12-26 — The first real screens
 
 **Added**
@@ -63,4 +82,4 @@ Civil-day schedules, revision-bound change requests, participant authorization, 
 
 Synthetic policy, records, collaboration, Sharing Passes, database contract and fictional web preview. See [implemented features](IMPLEMENTED%20FEATURES.md).
 
-Internal document revision: rev.5. External document version: 1.0.0. Last edited: 2026-12-26T23:16:01+00:00.
+Internal document revision: rev.6. External document version: 1.0.0. Last edited: 2026-12-27T14:58:55+00:00.
