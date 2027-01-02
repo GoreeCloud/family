@@ -147,12 +147,13 @@ fn two_parents_agree_on_a_change() {
     let (mut wa, mut wb) = (p.witness(), p.witness());
     let before = view(&mut a, &mut wa, &p).unwrap();
     assert_eq!(slots(&before), "AAAAAAABBBBBBB");
-    assert_eq!((before.revision.revision, before.latest), (1, None));
+    assert_eq!(before.revision.revision, 1);
+    assert!(before.requests.is_empty());
     let asked = ValidatedParenting::new(&mut a, &mut wa)
         .propose(p.base(1), p.change())
         .unwrap();
     let pending = view(&mut b, &mut wb, &p).unwrap();
-    let latest = pending.latest.as_ref().unwrap();
+    let latest = &pending.requests[0];
     assert_eq!(slots(&pending), "AAAAAAABBBBBBB");
     assert_eq!(
         (latest.reference, latest.state),
@@ -188,6 +189,89 @@ fn two_parents_agree_on_a_change() {
         (CareSlot::A, Some(CareSlot::B))
     );
     assert_eq!(wa.highest(), Some(after.stamp));
+}
+
+#[test]
+#[ignore = "needs the live fixture: run test.sh"]
+fn each_parent_has_one_open_request() {
+    let p = Plan::enroll(&mut admin());
+    let (mut a, mut b) = (connect(A), connect(B));
+    let (mut wa, mut wb) = (p.witness(), p.witness());
+    view(&mut a, &mut wa, &p).unwrap();
+    view(&mut b, &mut wb, &p).unwrap();
+    let run = |first, last| ScheduleException {
+        first: p.day(first),
+        last: p.day(last),
+        slot: CareSlot::B,
+    };
+    let mine = ValidatedParenting::new(&mut a, &mut wa)
+        .propose(p.base(1), run(2, 3))
+        .unwrap();
+    assert_eq!(
+        ValidatedParenting::new(&mut a, &mut wa).propose(p.base(1), run(5, 5)),
+        Err(StorageError::Unavailable)
+    );
+    let theirs = ValidatedParenting::new(&mut b, &mut wb)
+        .propose(p.base(1), run(5, 6))
+        .unwrap();
+    let open = view(&mut a, &mut wa, &p).unwrap();
+    let state = |c: &Calendar| {
+        c.requests
+            .iter()
+            .map(|r| (r.proposer, r.state, r.reference.base.revision))
+            .collect::<Vec<_>>()
+    };
+    let pending = RequestState::Pending;
+    assert_eq!(
+        state(&open),
+        [(CareSlot::B, pending, 1), (CareSlot::A, pending, 1)]
+    );
+    // A yes for other days: the second request stays open, for the new plan.
+    let second = ValidatedParenting::new(&mut b, &mut wb)
+        .resolve(mine, Resolution::Accept)
+        .unwrap();
+    let moved = view(&mut a, &mut wa, &p).unwrap();
+    assert_eq!(
+        state(&moved),
+        [
+            (CareSlot::B, pending, 2),
+            (CareSlot::A, RequestState::Accepted, 1)
+        ]
+    );
+    // The answer that parent A prepared before seeing the new plan is refused.
+    assert_eq!(
+        ValidatedParenting::new(&mut a, &mut wa).resolve(theirs, Resolution::Accept),
+        Err(StorageError::Unavailable)
+    );
+    // Now A asks for a day that B asks for too, and then agrees to B's request.
+    let same = ValidatedParenting::new(&mut a, &mut wa)
+        .propose(second, run(6, 8))
+        .unwrap();
+    let third = ValidatedParenting::new(&mut a, &mut wa)
+        .resolve(moved.requests[0].reference, Resolution::Accept)
+        .unwrap();
+    assert_eq!(third, p.base(3));
+    let after = view(&mut b, &mut wb, &p).unwrap();
+    assert_eq!(slots(&after), "AABBABBBBBBBBB");
+    assert_eq!(
+        state(&after),
+        [
+            (CareSlot::A, RequestState::Superseded, 2),
+            (CareSlot::B, RequestState::Accepted, 2)
+        ]
+    );
+    let mut v = ValidatedParenting::new(&mut a, &mut wa);
+    let ended = v.receipt(same).unwrap();
+    assert_eq!(
+        (ended.state, ended.resolver, ended.agreed),
+        (RequestState::Superseded, None, second)
+    );
+    // The reference from before it moved still finds the same request.
+    let found = v.receipt(theirs).unwrap();
+    assert_eq!(
+        (found.state, found.reference.base, found.agreed),
+        (RequestState::Accepted, second, third)
+    );
 }
 
 #[test]
@@ -259,7 +343,7 @@ fn strangers_and_withdrawn_parents_learn_nothing() {
         Err(StorageError::Unavailable)
     );
     let left = view(&mut b, &mut wb, &p).unwrap();
-    assert_eq!(left.latest.unwrap().state, RequestState::Cancelled);
+    assert_eq!(left.requests[0].state, RequestState::Cancelled);
     assert_eq!(left.revision, p.base(1));
 }
 
@@ -324,7 +408,8 @@ fn a_blocked_change_ends_in_time_and_changes_nothing() {
     );
     lock.rollback().unwrap();
     let now = view(&mut connect(A), &mut w, &p).unwrap();
-    assert_eq!((now.latest, now.revision), (None, p.base(1)));
+    assert!(now.requests.is_empty());
+    assert_eq!(now.revision, p.base(1));
 }
 
 #[test]
@@ -436,7 +521,7 @@ fn a_lost_answer_is_uncertain_and_can_be_looked_up() {
         assert_eq!(w.highest(), Some(known));
         // It did happen. Reading shows it; nothing was sent twice.
         let now = view(&mut connect(A), &mut w, &p).unwrap();
-        let latest = now.latest.unwrap();
+        let latest = &now.requests[0];
         assert_eq!(
             (latest.state, latest.reference.sequence),
             (RequestState::Pending, 1)
@@ -458,5 +543,6 @@ fn a_lost_request_is_uncertain_and_changed_nothing() {
     let (r, _) = propose_through(Fault::LoseRequest, &p, &mut w);
     assert_eq!(r, Err(StorageError::UncertainWrite));
     let now = view(&mut connect(A), &mut w, &p).unwrap();
-    assert_eq!((now.latest, now.stamp), (None, known));
+    assert!(now.requests.is_empty());
+    assert_eq!(now.stamp, known);
 }

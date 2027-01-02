@@ -2,7 +2,7 @@
 
 The approved **Two homes** screens as an installable web app, from the first steps to Settings. **Made-up data only.** It signs nobody in, sends nothing and saves nothing. It is not deployed and not for real family use.
 
-The founder approved both sets of drawings on December 26, 2026. Change a screen only after a new drawing is approved.
+The founder approved two sets of drawings on December 26, 2026, and those of GoreeCloud Labs on January 2, 2027. Change a screen only after a new drawing is approved.
 
 ## What works
 
@@ -18,15 +18,16 @@ The founder approved both sets of drawings on December 26, 2026. Change a screen
 | Lost answer | Asks what happened, and never sends the answer a second time |
 | Child, To do | The week, the facts and the lists of each home |
 | Emergency card, Health, School, Sizes, Papers | Fictional facts. **The call buttons call nobody** and say so |
+| GoreeCloud Labs | New ideas that a person turns on, each one by itself. There is nothing to try yet, and the page says so |
 | Settings, Profile, Privacy, AI, Support | A list that can be searched. What a browser or this version cannot do is shown as not possible, never as if it worked |
 
 The day rules in [src/plan.ts](src/plan.ts) are those of the Rust core: whole days, a repeating cycle, agreed exceptions that never overlap, and requests that change nothing until the other home accepts. They decide what is shown and are never a permission check.
 
 **Moving pictures:** the walk after a yes, and the evening that comes once for each start in dark colors. Each plays once and holds nothing up. Whoever asks their device for less motion sees only the end.
 
-**Not drawn, so not built:** adding a to do or another person, Notifications, Look, About, the bug report, several children, and GoreeCloud Labs. Their buttons say that this comes next. The tips except the calendar one, and the pages on tablets and most of them on a computer, follow the approved phone drawings.
+**Not drawn, so not built:** adding a to do or another person, Notifications, Look, About, the bug report, and several children. Their buttons say that this comes next. The tips except the calendar one, and the pages on tablets and most of them on a computer, follow the approved phone drawings.
 
-**Known gap:** the screens can show a request to you and one from you at once. The Rust core allows only one open request for a plan. One of the two has to change before the app gets a real service.
+**Two requests at once:** each parent may have one open request, like in the Rust core. A yes to one ends the other only when both are for some of the same nights. Whoever sent it is told at once and finds it under Earlier.
 
 ## Offline and updates
 
@@ -44,9 +45,9 @@ Node 24, or 22.18 and later. Nothing is installed with scripts.
     npm run build
     npm run test:browser
 
-The browser test uses the finished build in Chrome: nine widths, light and dark, double text size, split words, touch sizes, adding, asking, both answers, a lost answer, the first steps, tips, settings, both moving pictures, the keyboard, installing, no connection, an update and a withdrawal. Set `CHROME` if the browser is somewhere else.
+The browser test uses the finished build in Chrome: nine widths, light and dark, double text size, split words, touch sizes, adding, asking, both answers, a lost answer, the first steps, tips, settings, Labs, two requests at once, both moving pictures, the keyboard, installing, no connection, an update and a withdrawal. Set `CHROME` if the browser is somewhere else.
 
-To see special cases, add one of these before the `#`: `?family=one` for a family with one home, `?answer=lost` to lose the first answer, `?asked=yes` for nights that wait for the other parent, `?today=free` for a day without plans.
+To see special cases, add one of these before the `#`: `?family=one` for a family with one home, `?answer=lost` to lose the first answer, `?asked=yes` for nights that wait for the other parent, `?asked=same` for a request that ends after a yes to the other one, `?labs=ideas` for the two examples of the Labs drawing, which change nothing, `?today=free` for a day without plans.
 
 ## Outside parts
 
@@ -69,4 +70,4 @@ To see special cases, add one of these before the `#`: `?family=one` for a famil
 
 Packages were checked on December 26, 2026: `npm audit` found no known vulnerability, every package has a checksum, and three reach the browser: React, React DOM and its scheduler.
 
-Internal document revision: rev.2. External document version: 1.0.0. Last edited: 2026-12-27T14:58:55+00:00.
+Internal document revision: rev.3. External document version: 1.0.0. Last edited: 2027-01-02T08:20:21+00:00.

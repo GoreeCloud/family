@@ -652,7 +652,7 @@ mod tests {
                     exception: false,
                     assignment_changed: false,
                 }],
-                latest: None,
+                requests: vec![],
             }))
         }
         fn receipt(&mut self, _: ProposalRef) -> Result<Option<DecodedReceipt>, PortFailure> {

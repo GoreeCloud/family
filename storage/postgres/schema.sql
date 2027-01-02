@@ -753,17 +753,18 @@ CREATE TABLE family.parenting_proposals(
  proposer name NOT NULL REFERENCES family.sharing_accounts(login),
  first_day date NOT NULL, last_day date NOT NULL,
  slot text NOT NULL CHECK(slot IN ('A','B')),
- state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','accepted','declined','withdrawn','expired','cancelled')),
+ state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','accepted','declined','withdrawn','expired','cancelled','superseded')),
  opened_at timestamptz NOT NULL, resolved_at timestamptz, resolver name REFERENCES family.sharing_accounts(login),
  PRIMARY KEY(household_id,plan_id,sequence),
  FOREIGN KEY(household_id,plan_id) REFERENCES family.parenting_plans(household_id,id),
  CHECK(first_day BETWEEN DATE '0001-01-01' AND DATE '9999-12-31' AND last_day BETWEEN first_day AND DATE '9999-12-31'),
  CHECK((state='pending' AND resolved_at IS NULL AND resolver IS NULL)
- OR (state='cancelled' AND resolved_at IS NOT NULL AND resolver IS NULL)
+ OR (state IN ('cancelled','superseded') AND resolved_at IS NOT NULL AND resolver IS NULL)
  OR (state IN ('accepted','declined','withdrawn','expired') AND resolved_at IS NOT NULL AND resolver IS NOT NULL)),
  CHECK(resolved_at IS NULL OR resolved_at>=opened_at)
 );
-CREATE UNIQUE INDEX parenting_one_pending ON family.parenting_proposals(household_id,plan_id) WHERE state='pending';
+-- One open request for each parent.
+CREATE UNIQUE INDEX parenting_one_pending ON family.parenting_proposals(household_id,plan_id,proposer) WHERE state='pending';
 ALTER TABLE family.parenting_plans ENABLE ROW LEVEL SECURITY;
 ALTER TABLE family.parenting_proposals ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON family.parenting_plans,family.parenting_proposals FROM PUBLIC;
@@ -835,7 +836,7 @@ BEGIN
  IF t IS NULL OR NOT family.parenting_witnessed(p,witness_epoch,witness_version) OR NOT family.parenting_can_edit(p,t) OR p.revision<>expected OR p.sequence>=256 OR p.revision>=129
  OR request_first<=today OR request_first<p.anchor THEN RETURN NULL; END IF;
  IF EXISTS(SELECT 1 FROM family.parenting_proposals q WHERE q.household_id=h AND q.plan_id=pid
- AND (q.state='pending' OR (q.state='accepted' AND q.first_day<=request_last AND q.last_day>=request_first))) THEN RETURN NULL; END IF;
+ AND ((q.state='pending' AND q.proposer=session_user) OR (q.state='accepted' AND q.first_day<=request_last AND q.last_day>=request_first))) THEN RETURN NULL; END IF;
  UPDATE family.parenting_plans SET sequence=p.sequence+1,authority_version=p.authority_version+1 WHERE household_id=h AND id=pid;
  INSERT INTO family.parenting_proposals(household_id,plan_id,sequence,base_revision,proposer,first_day,last_day,slot,opened_at)
  VALUES(h,pid,p.sequence+1,p.revision,session_user,request_first,request_last,request_slot,t);
@@ -863,16 +864,25 @@ BEGIN
  OR (decision='withdrawn' AND q.proposer<>session_user) THEN RETURN NULL; END IF;
  UPDATE family.parenting_proposals SET state=decision,resolved_at=t,resolver=session_user
  WHERE household_id=h AND plan_id=pid AND sequence=seq;
+ -- After a yes, the other parent's open request ends if both are for some of the
+ -- same days, or if the plan has no room left. Otherwise it moves to the new
+ -- revision, so that an answer prepared for the older plan is refused.
+ IF decision='accepted' THEN
+  UPDATE family.parenting_proposals o SET state='superseded',resolved_at=t WHERE o.household_id=h AND o.plan_id=pid
+  AND o.state='pending' AND ((o.first_day<=q.last_day AND o.last_day>=q.first_day) OR p.revision>=128);
+  UPDATE family.parenting_proposals o SET base_revision=p.revision+1 WHERE o.household_id=h AND o.plan_id=pid AND o.state='pending';
+ END IF;
  UPDATE family.parenting_plans SET revision=p.revision+CASE WHEN decision='accepted' THEN 1 ELSE 0 END,
  authority_version=p.authority_version+1 WHERE household_id=h AND id=pid;
  RETURN p.revision+CASE WHEN decision='accepted' THEN 1 ELSE 0 END;
 END;
 $$;
 
--- Bounded calendar projection and latest receipt in one authorized statement.
+-- Bounded calendar projection and the newest request of each parent, newest
+-- first, in one authorized statement.
 CREATE FUNCTION family.parenting_view(h uuid,pid uuid,request_first date,request_last date)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
-DECLARE p family.parenting_plans%ROWTYPE; t timestamptz; days jsonb; latest jsonb;
+DECLARE p family.parenting_plans%ROWTYPE; t timestamptz; days jsonb; requests jsonb;
 BEGIN
  IF current_setting('transaction_isolation')<>'read committed' OR request_first IS NULL OR request_last IS NULL
  OR NOT isfinite(request_first) OR NOT isfinite(request_last) OR request_first<DATE '0001-01-01'
@@ -899,10 +909,11 @@ BEGIN
  )
  SELECT jsonb_agg(jsonb_build_object('day',day,'slot',care_slot,'exception',is_exception,
  'assignment_changed',assignment_changed) ORDER BY n) INTO days FROM marked WHERE n>=0;
- SELECT jsonb_build_object('sequence',q.sequence,'base_revision',q.base_revision,'state',q.state,'first_day',q.first_day,'last_day',q.last_day,'slot',q.slot,
- 'proposer',CASE WHEN q.proposer=p.parent_a THEN 'A' ELSE 'B' END) INTO latest
- FROM family.parenting_proposals q WHERE q.household_id=h AND q.plan_id=pid ORDER BY q.sequence DESC LIMIT 1;
- RETURN jsonb_build_object('household',p.household_id,'child',p.child,'plan',p.id,'epoch',family.current_epoch(),'authority_version',p.authority_version,'revision',p.revision,'days',days,'latest',latest);
+ SELECT coalesce(jsonb_agg(jsonb_build_object('sequence',q.sequence,'base_revision',q.base_revision,'state',q.state,'first_day',q.first_day,'last_day',q.last_day,'slot',q.slot,
+ 'proposer',CASE WHEN q.proposer=p.parent_a THEN 'A' ELSE 'B' END) ORDER BY q.sequence DESC),'[]') INTO requests
+ FROM (SELECT DISTINCT ON (x.proposer) x.* FROM family.parenting_proposals x WHERE x.household_id=h AND x.plan_id=pid
+  ORDER BY x.proposer,x.sequence DESC) q;
+ RETURN jsonb_build_object('household',p.household_id,'child',p.child,'plan',p.id,'epoch',family.current_epoch(),'authority_version',p.authority_version,'revision',p.revision,'days',days,'requests',requests);
 END;
 $$;
 REVOKE ALL ON FUNCTION family.parenting_propose(uuid,uuid,bigint,date,date,text,bigint,bigint),family.parenting_resolve(uuid,uuid,bigint,bigint,text,bigint,bigint),family.parenting_view(uuid,uuid,date,date) FROM PUBLIC;

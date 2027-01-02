@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, 
 import { FIRST_DAY, LAST_DAY, TODAY, type Added, type Draft, type Entry, type Family, type Todo } from './demo.ts';
 import { BackIcon, CloseIcon, NextIcon } from './icons.tsx';
 import { day, iso, monthCells, monthOf, shiftMonth, type Agreement, type Day, type Decision, type Exception, type Month, type Slot } from './plan.ts';
+import { type Labs } from './ideas.ts';
 import { HouseKey } from './scene.tsx';
 import { clock, dayNumber, longDay, monthName, of } from './words.ts';
 
@@ -11,7 +12,7 @@ export function useMedia(query: string): boolean {
   const [media] = useState(() => matchMedia(query));
   return useSyncExternalStore((changed) => { media.addEventListener('change', changed); return () => media.removeEventListener('change', changed); }, () => media.matches);
 }
-export const VIEWS = ['sign-in', 'today', 'calendar', 'child', 'to-do', 'request', 'lost', 'add', 'ask', 'requests', 'agreed', 'emergency', 'health', 'school', 'sizes', 'papers', 'settings', 'profile', 'privacy', 'ai', 'support', 'setup'] as const;
+export const VIEWS = ['sign-in', 'today', 'calendar', 'child', 'to-do', 'request', 'lost', 'add', 'ask', 'requests', 'agreed', 'emergency', 'health', 'school', 'sizes', 'papers', 'settings', 'profile', 'privacy', 'ai', 'labs', 'support', 'setup'] as const;
 export type View = (typeof VIEWS)[number];
 export interface Place { view: View; day: Day | null; step: number }
 export function readPlace(): Place {
@@ -29,11 +30,11 @@ export const toSetup = (step: number): string => `#/setup/${step}`;
 
 export interface Shared {
   family: Family; agreement: Agreement; dark: boolean; wide: boolean; tablet: boolean; place: Place;
-  todos: readonly Todo[]; toggle: (id: string) => void;
+  todos: readonly Todo[]; toggle: (id: string) => void; labs: Labs; setLabs: (now: Labs) => void;
   say: (text: string) => void; decide: (d: Decision) => Promise<void>; lookAgain: () => Promise<void>; waiting: boolean; sent: string;
   entries: (d: Day) => Entry[]; add: (e: Added) => void;
-  /** Nights that this person asked for and that nobody has answered yet. One request at a time, like the core. */
-  asked: Exception | null; ask: (e: Exception) => void; takeBack: () => void;
+  /** Nights that this person asked for and that nobody has answered yet. Each parent has one open request at a time, like the core. */
+  asked: Exception | null; /** Ended because of a yes to the other request. */ ended: Exception | null; ask: (e: Exception) => void; takeBack: () => void;
   draft: Draft; change: (d: Partial<Draft>) => void; /** Ends the setup, or saves one page of it from Settings. */
   finish: (how: 'send' | 'later' | 'people', names?: Partial<Draft>) => void;
   /** When the connection was lost, or null while there is one. */
@@ -121,13 +122,15 @@ export function Arrows({ month, show }: { month: Month; show: (m: Month) => void
 export function Top({ title, back, close, children }: { title: string; back: string; close?: boolean; children?: ReactNode }) {
   return <><a className="round leave" href={back} aria-label={close ? 'Close' : 'Back'}>{close ? <CloseIcon /> : <BackIcon />}</a><Heading>{title}</Heading>{children}</>;
 }
-export interface Fact { readonly label: string; readonly value?: string; readonly note?: string; readonly href?: string; readonly press?: () => void }
+export interface Fact { readonly label: string; readonly value?: string; readonly note?: string; readonly href?: string; readonly press?: () => void; readonly dot?: boolean }
+/** Something new that nobody has looked at yet. */
+export const NewDot = () => <b className="new"><span className="sr">, something new</span></b>;
 /** A flat list. Only a line that leads somewhere is a link and has an arrow. */
 export function Facts({ items }: { items: readonly Fact[] }) {
   return (
     <ul className="facts">
       {items.map((f) => {
-        const body = <><span className="name"><strong>{f.label}</strong>{f.note && <small>{f.note}</small>}</span>{f.value && <span>{f.value}</span>}</>;
+        const body = <><span className="name"><strong>{f.label}{f.dot && <NewDot />}</strong>{f.note && <small>{f.note}</small>}</span>{f.value && <span>{f.value}</span>}</>;
         return <li key={f.label}>{f.href ? <a href={f.href}>{body}<NextIcon size={18} /></a> : f.press ? <button type="button" onClick={f.press}>{body}<NextIcon size={18} /></button> : <div>{body}</div>}</li>;
       })}
     </ul>

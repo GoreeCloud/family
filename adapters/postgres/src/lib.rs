@@ -11,7 +11,7 @@ pub mod witness_store;
 use goreecloud_family_core::parenting_plan::{PlanRevision, PlanScope, ProposalRef, Resolution};
 use goreecloud_family_core::parenting_schedule::{CareSlot, CivilDay, ScheduleException};
 use goreecloud_family_core::parenting_storage::{
-    AuthorityStamp, CalendarQuery, DecodedCalendar, DecodedDay, DecodedLatest, DecodedReceipt,
+    AuthorityStamp, CalendarQuery, DecodedCalendar, DecodedDay, DecodedReceipt, DecodedRequest,
     ParentingPort,
 };
 use goreecloud_family_core::storage_bridge::PortFailure;
@@ -267,14 +267,16 @@ fn transact<T>(
 // size of an answer is limited before it is sent.
 const CALENDAR: &str = "
 WITH v AS MATERIALIZED (SELECT family.parenting_view($1::text::uuid,$2::text::uuid,$3::text::date,$4::text::date) AS j),
-d AS MATERIALIZED (SELECT x.n,x.e FROM v,jsonb_array_elements(v.j->'days') WITH ORDINALITY x(e,n) ORDER BY x.n LIMIT $5::bigint+1)
+d AS MATERIALIZED (SELECT x.n,x.e FROM v,jsonb_array_elements(v.j->'days') WITH ORDINALITY x(e,n) ORDER BY x.n LIMIT $5::bigint+1),
+r AS MATERIALIZED (SELECT x.n,x.e FROM v,jsonb_array_elements(v.j->'requests') WITH ORDINALITY x(e,n) ORDER BY x.n LIMIT 3)
 SELECT left(j->>'household',36),left(j->>'child',36),left(j->>'plan',36),
 (j->>'epoch')::bigint,(j->>'authority_version')::bigint,(j->>'revision')::bigint,
 ARRAY(SELECT left(e->>'day',10) FROM d ORDER BY n),ARRAY(SELECT left(e->>'slot',2) FROM d ORDER BY n),
 ARRAY(SELECT (e->>'exception')::boolean FROM d ORDER BY n),ARRAY(SELECT (e->>'assignment_changed')::boolean FROM d ORDER BY n),
-jsonb_typeof(j->'latest')='object',
-(j->'latest'->>'sequence')::bigint,(j->'latest'->>'base_revision')::bigint,left(j->'latest'->>'state',16),
-left(j->'latest'->>'first_day',10),left(j->'latest'->>'last_day',10),left(j->'latest'->>'slot',2),left(j->'latest'->>'proposer',2)
+ARRAY(SELECT (e->>'sequence')::bigint FROM r ORDER BY n),ARRAY(SELECT (e->>'base_revision')::bigint FROM r ORDER BY n),
+ARRAY(SELECT left(e->>'state',16) FROM r ORDER BY n),ARRAY(SELECT left(e->>'first_day',10) FROM r ORDER BY n),
+ARRAY(SELECT left(e->>'last_day',10) FROM r ORDER BY n),ARRAY(SELECT left(e->>'slot',2) FROM r ORDER BY n),
+ARRAY(SELECT left(e->>'proposer',2) FROM r ORDER BY n)
 FROM v WHERE j IS NOT NULL";
 const RECEIPT: &str = "
 WITH v AS MATERIALIZED (SELECT family.parenting_receipt($1::text::uuid,$2::text::uuid,$3) AS j)
@@ -359,9 +361,8 @@ struct RawCalendar {
     slots: Vec<Option<String>>,
     exceptions: Vec<Option<bool>>,
     changes: Vec<Option<bool>>,
-    has_latest: Option<bool>,
-    latest_numbers: [Option<i64>; 2],
-    latest_text: [Option<String>; 5],
+    request_numbers: [Vec<Option<i64>>; 2],
+    request_text: [Vec<Option<String>>; 5],
 }
 fn read_calendar(row: &Row) -> Result<RawCalendar, postgres::Error> {
     Ok(RawCalendar {
@@ -371,14 +372,13 @@ fn read_calendar(row: &Row) -> Result<RawCalendar, postgres::Error> {
         slots: row.try_get(7)?,
         exceptions: row.try_get(8)?,
         changes: row.try_get(9)?,
-        has_latest: row.try_get(10)?,
-        latest_numbers: [row.try_get(11)?, row.try_get(12)?],
-        latest_text: [
+        request_numbers: [row.try_get(10)?, row.try_get(11)?],
+        request_text: [
+            row.try_get(12)?,
             row.try_get(13)?,
             row.try_get(14)?,
             row.try_get(15)?,
             row.try_get(16)?,
-            row.try_get(17)?,
         ],
     })
 }
@@ -404,27 +404,32 @@ impl RawCalendar {
                 })
             })
             .collect::<Option<Vec<_>>>()?;
-        let latest = if self.has_latest == Some(true) {
-            let [state, first, last, slot, proposer] = self.latest_text;
-            Some(DecodedLatest {
-                sequence: self.latest_numbers[0]?,
-                base_revision: self.latest_numbers[1]?,
-                state: state?,
-                first: parse_date(&first?)?,
-                last: parse_date(&last?)?,
-                slot: slot?,
-                proposer: proposer?,
+        let [sequences, bases] = &self.request_numbers;
+        let n = sequences.len();
+        if n > 2 || bases.len() != n || self.request_text.iter().any(|v| v.len() != n) {
+            return None;
+        }
+        let [states, firsts, lasts, slots, proposers] = &self.request_text;
+        let requests = (0..n)
+            .map(|i| {
+                Some(DecodedRequest {
+                    sequence: sequences[i]?,
+                    base_revision: bases[i]?,
+                    state: states[i].clone()?,
+                    first: parse_date(firsts[i].as_ref()?)?,
+                    last: parse_date(lasts[i].as_ref()?)?,
+                    slot: slots[i].clone()?,
+                    proposer: proposers[i].clone()?,
+                })
             })
-        } else {
-            None
-        };
+            .collect::<Option<Vec<_>>>()?;
         Some(DecodedCalendar {
             scope: self.scope.parse()?,
             epoch: self.numbers[0]?,
             authority_version: self.numbers[1]?,
             revision: self.numbers[2]?,
             days,
-            latest,
+            requests,
         })
     }
 }

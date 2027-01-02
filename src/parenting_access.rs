@@ -28,8 +28,9 @@ pub enum ParentingAccessError {
 pub struct ParentingView {
     pub revision: PlanRevision,
     pub days: Vec<ProjectedDay>,
-    pub pending: Option<(ProposalRef, CareSlot, ScheduleException)>,
-    pub receipt: Option<Receipt>,
+    /// Open requests and how the latest finished ones ended, parent A first.
+    pub pending: [Option<(ProposalRef, ScheduleException)>; 2],
+    pub receipts: [Option<Receipt>; 2],
 }
 pub(super) struct Entry {
     plan: AgreedPlan,
@@ -214,8 +215,8 @@ impl Repository {
         Ok(ParentingView {
             revision: entry.plan.revision(),
             days,
-            pending: entry.plan.pending(),
-            receipt: entry.plan.last_receipt(),
+            pending: [CareSlot::A, CareSlot::B].map(|s| entry.plan.pending(s)),
+            receipts: [CareSlot::A, CareSlot::B].map(|s| entry.plan.receipt(s)),
         })
     }
     pub fn propose_parenting_change(
@@ -259,6 +260,7 @@ impl Repository {
 mod tests {
     use super::*;
     use crate::invitations::{Category, InviteId, Offer, Permission, Selection};
+    use crate::parenting_plan::Outcome;
     use crate::Grant;
     const H: HouseholdId = HouseholdId(1);
     const A: AccountId = AccountId(1);
@@ -348,6 +350,30 @@ mod tests {
         let b = view(&mut r, receipt.agreed, B).unwrap();
         assert_eq!(a, b);
         assert_eq!(a.days[0].slot, CareSlot::B);
+    }
+    #[test]
+    fn both_parents_see_that_a_request_ended() {
+        let (mut r, rev) = setup();
+        let mine = propose(&mut r, rev);
+        let theirs = r
+            .propose_parenting_change(&session(B), rev, clock(11, 1), ex())
+            .unwrap();
+        let open = view(&mut r, rev, A).unwrap();
+        assert_eq!(
+            open.pending.map(|p| p.map(|p| p.0)),
+            [Some(mine), Some(theirs)]
+        );
+        let yes = r
+            .resolve_parenting_change(&session(B), mine, clock(12, 1), Resolution::Accept)
+            .unwrap();
+        for who in [A, B] {
+            let v = view(&mut r, yes.agreed, who).unwrap();
+            assert_eq!(v.pending, [None, None]);
+            assert_eq!(
+                v.receipts.map(|r| r.map(|r| r.outcome)),
+                [Some(Outcome::Accepted), Some(Outcome::Superseded)]
+            );
+        }
     }
     #[test]
     fn general_schedule_editor_not_parent() {

@@ -51,6 +51,8 @@ export const withException = (plan: Plan, e: Exception): Plan => ({
   exceptions: [...plan.exceptions, { first: e.first, last: e.last, slot: e.slot }].sort((a, b) => a.first - b.first),
   revision: plan.revision + 1,
 });
+/** Each parent may have one open request. A yes to one ends the other when both are for the same night. */
+export const endsWith = (open: Exception, agreed: Exception): boolean => open.first <= agreed.last && agreed.first <= open.last;
 /** Null means refused. It does not say why, just like the core. */
 export function answer(now: Agreement, decision: Decision, actor: Slot, today: Day): Agreement | null {
   const { plan, request } = now;

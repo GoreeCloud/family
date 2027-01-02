@@ -49,4 +49,17 @@ A dependency-free driver-neutral Rust port and response decoder now validate the
 
 PostgreSQL 18.7 has since been qualified. Restored plans stay locked until a new authority epoch starts, pending requests are then cancelled, and the storage boundary keeps a rollback witness for each plan. This closes the restore-epoch and durable-clock items above for the synthetic contract. See [authority epochs](AUTHORITY-EPOCHS.md) for what remains.
 
-Internal document revision: rev.7. External document version: 1.0.0. Last edited: 2026-12-26T16:53:30+00:00.
+## Two open requests
+
+Decided on January 2, 2027, because the approved screens show a request from each parent at the same time. **Each parent may have one open request.** This replaces the statements above about a single pending request and about no rebasing.
+
+| What happens | The other parent's open request |
+| --- | --- |
+| A yes, and both are for some of the same days | Ends as `superseded`. Nobody answered it, and its sender sees that |
+| A yes for other days | Stays open and moves to the new revision of the plan. An answer that was prepared for the older plan is refused, so whoever answers has seen the plan as it is |
+| A yes that fills the plan, at revision 129 | Ends as `superseded`, because no further change fits |
+| No, taken back or expired | Stays as it is |
+
+The Rust model, the database and the storage boundary follow the same rules. The calendar answer carries the newest request of each parent, newest first. A receipt can be found with the reference from before a request moved. `superseded` is different from `cancelled`, which means that access changed or a new epoch started.
+
+Internal document revision: rev.8. External document version: 1.0.0. Last edited: 2027-01-02T08:28:29+00:00.
