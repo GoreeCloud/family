@@ -2,6 +2,25 @@
 
 Nothing has been released or deployed. All entries describe synthetic, experimental source.
 
+## 2027-01-02 — Waiting, copying, and a public demo that is not published
+
+**Added**
+
+- Waiting in the look of Family: dark houses and a small light that looks who is home, in Today and in the calendar. When nobody answers, a page that says what was checked and asks again by itself.
+- A menu of Family’s own for selected words, by touch, mouse and keyboard: copy, copy the whole line, select all, and cut and paste where words can be changed.
+- A public demo as a build of its own, with the made-up family only. It sends and stores nothing. It is built and tested, not published.
+
+**Changed**
+
+- What an event is called is now written right in the sentence, as in the approved drawing.
+- On very narrow phones the sun and clouds make room for the words.
+
+**Checks**
+
+- Unit tests of the web app grew from 23 to 32. The browser checks use both builds, at every size, in light and dark and with very large text.
+
+**Honest limits:** nothing is really loaded yet, so the waiting is shown with special addresses only. Not tested on a real phone, with a screen reader, or in Safari or Firefox.
+
 ## 2027-01-02 — One open request for each parent
 
 **Changed behavior**

@@ -9,7 +9,7 @@ interface Palette {
   hills: readonly (readonly [string, string])[];
   path: string; glow: string; glowStrength: number;
   first: HouseColors; second: HouseColors; keyFirst: HouseColors; keySecond: HouseColors;
-  walker: string; cloud: string; letter: string;
+  walker: string; cloud: string; letter: string; seeker: string;
 }
 const house = (wall: string, wall2: string, roof: string, roof2: string, window: string): HouseColors => ({ wall, wall2, roof, roof2, window });
 const EVENING: Palette = {
@@ -18,7 +18,7 @@ const EVENING: Palette = {
   path: '#F3B79B', glow: '#FFD98A', glowStrength: 0.65,
   first: house('#FFE3C9', '#F2B49C', '#8E3F6B', '#6A2F5E', '#FFD36E'), second: house('#B77BA8', '#8B5796', '#55376F', '#43306A', '#6A4486'),
   keyFirst: house('#FFE3C9', '#F2B49C', '#C26A86', '#A34E78', '#FFC94F'), keySecond: house('#8D7CC2', '#7464AE', '#5A4C97', '#4A3E86', '#39336B'),
-  walker: '#FFE3B0', cloud: '#8A6AA8', letter: '#FFE9D2',
+  walker: '#FFE3B0', cloud: '#8A6AA8', letter: '#FFE9D2', seeker: '#FFE9B8',
 };
 const MORNING: Palette = {
   sky: ['#A9C4FF', '#CFD3FF', '#F3DDF2', '#FFE6D0'],
@@ -26,7 +26,7 @@ const MORNING: Palette = {
   path: '#FFF3E4', glow: '#FFF3C9', glowStrength: 0.9,
   first: house('#FFF1E2', '#FFCDAE', '#C4577C', '#9C3D69', '#FFC94F'), second: house('#A98BD0', '#8E70BC', '#6A4A9C', '#553A85', '#7A5AAE'),
   keyFirst: house('#FFD9BC', '#FFB994', '#C4577C', '#9C3D69', '#FFF0B8'), keySecond: house('#A594D6', '#8D79C4', '#6A54A8', '#574393', '#D9CEF2'),
-  walker: '#4A2A5E', cloud: '#FFFFFF', letter: '#FFFFFF',
+  walker: '#4A2A5E', cloud: '#FFFFFF', letter: '#FFFFFF', seeker: '#FFF3C9',
 };
 /** The near house is where the child is, with the light on. The far one is dark. */
 const nearAndFar = (p: Palette, at: Slot): [HouseColors, HouseColors] => at === 'A'
@@ -50,7 +50,7 @@ function House({ x, y, size, colors, child, glow, off }: { x: number; y: number;
         <rect x="24" y="-118" width="15" height="34" rx="3" fill={c.roof2} />
         <path d="M-54 2V-66L0-110L54-66V2z" fill={`url(#${id}w)`} />
         <path d="M-66-60L0-114L66-60" fill="none" stroke={`url(#${id}r)`} strokeWidth="15" strokeLinecap="round" strokeLinejoin="round" />
-        {off && <><rect x="-42" y="-56" width="38" height="42" rx="7" fill={off} /><circle cy="-80" r="8" fill={off} /></>}
+        {off && <><rect x="-41.5" y="-55.5" width="37" height="41" rx="6.5" fill={off} /><circle cy="-80" r="7.5" fill={off} /></>}
         <rect className={off && 'comes lamp'} x="-42" y="-56" width="38" height="42" rx="7" fill={c.window} />
         {child && <g className={off && 'comes peek'}><g transform="translate(-23 -6)" fill={PERSON}><circle cy="-39" r="8" /><path d="M-14-8v-6a14 13 0 0 1 28 0v6z" /></g></g>}
         <path d="M12 2V-32a13 13 0 0 1 26 0V2z" fill={c.roof2} /><circle cx="33" cy="-15" r="2" fill={c.window} /><circle className={off && 'comes loft'} cy="-80" r="8" fill={c.window} />
@@ -92,13 +92,13 @@ const HILLS = ['C70 286 150 296 220 318S340 330 390 296', 'C90 360 170 372 240 3
 /** Each hill, and the same one going on at both sides. */
 const CLOSED = [`M0 330${HILLS[0]}V560H0z`, `M0 392${HILLS[1]}V560H0z`, `M0 424${HILLS[2]}V560H0z`] as const;
 const OPEN = [`M-1400 300C-600 420-70 374 0 330${HILLS[0]}C440 262 800 250 1790 320V560H-1400z`, `M-1400 390C-600 330-90 424 0 392${HILLS[1]}C430 350 800 420 1790 360V560H-1400z`, `M-1400 430C-600 470-60 440 0 424${HILLS[2]}C450 404 800 440 1790 424V560H-1400z`] as const;
-function Hills({ dark, hill, far, path = true, open, behind, lit, children }: { open?: boolean; behind?: ReactNode; lit?: ReactNode; dark: boolean; hill: (n: number) => string; far?: HouseColors | null; path?: boolean; children?: ReactNode }) {
+function Hills({ dark, hill, far, path = true, open, behind, under, lit, children }: { open?: boolean; behind?: ReactNode; /** Just behind the far house. */ under?: ReactNode; lit?: ReactNode; dark: boolean; hill: (n: number) => string; far?: HouseColors | null; path?: boolean; children?: ReactNode }) {
   const p = palette(dark);
   const hills = open ? OPEN : CLOSED;
   return (
     <>
       {behind}
-      <path d={hills[0]} fill={hill(0)} />
+      <path d={hills[0]} fill={hill(0)} />{under}
       {far !== null && <House x={306} y={338} size={0.62} colors={far ?? p.second} />}{lit}
       <path d={hills[1]} fill={hill(1)} />
       {path && <path d="M300 344C250 366 330 384 262 404S190 420 176 446" fill="none" stroke={p.path} strokeWidth="7" strokeLinecap="round" strokeDasharray="1 15" />}
@@ -107,42 +107,62 @@ function Hills({ dark, hill, far, path = true, open, behind, lit, children }: { 
     </>
   );
 }
-function WideHills({ dark, hill, glow, at, home, still, wakes }: { still?: boolean | undefined; wakes?: boolean | undefined; dark: boolean; hill: (n: number) => string; glow: string; at: Slot; home: readonly boolean[] | undefined }) {
+type Spot = readonly [x: number, y: number, size: number];
+const NEAR: Spot = [108, 424, 1.12];
+const FAR: Spot = [306, 338, 0.62];
+const WIDE_NEAR: Spot = [300, 622, 1.8];
+const WIDE_FAR: Spot = [770, 470, 1.02];
+/** The light of a window, around the house. */
+const Shine = ({ at: [x, y, size], glow, name }: { at: Spot; glow: string; name: string }) => <ellipse className={name} cx={x} cy={y - 34 * size} rx={104 * size} ry={80 * size} fill={glow} />;
+/** While the plans are on their way, a small light goes from house to house. Where it looks in, the window lights up. */
+function Seeker({ p, glow, near, far, wide }: { p: Palette; glow: string; near: Spot; far: Spot; wide?: boolean }) {
+  const windows = ([x, y, size]: Spot, name: string) => <g className={name} fill={p.first.window}><g transform={`translate(${x} ${y}) scale(${size})`}><rect x="-42" y="-56" width="38" height="42" rx="7" /><circle cy="-80" r="8" /></g></g>;
+  return <>{windows(near, 'looks one')}{windows(far, 'looks two')}<g className={wide ? 'seeker far-path' : 'seeker'}><circle r="26" fill={glow} /><circle r="9" fill={p.seeker} /><circle r="5" fill="#FFFFFF" /></g></>;
+}
+/** `seeks` has the light on its way, `dark` is without an answer. Both windows are dark, because nobody knows yet who is where. */
+export type Unknown = 'seeks' | 'dark';
+function WideHills({ dark, hill, glow, at, home, still, wakes, unknown }: { unknown?: Unknown | undefined; still?: boolean | undefined; wakes?: boolean | undefined; dark: boolean; hill: (n: number) => string; glow: string; at: Slot; home: readonly boolean[] | undefined }) {
   const p = palette(dark);
   const [near, far] = nearAndFar(p, at);
+  const seeks = unknown === 'seeks' && !home;
   return (
     <>
-      <path d="M0 470C180 380 380 400 560 440S810 470 960 420V800H0z" fill={hill(0)} />
+      <path d="M0 470C180 380 380 400 560 440S810 470 960 420V800H0z" fill={hill(0)} />{seeks && <Shine at={WIDE_FAR} glow={glow} name="looks two" />}
       {!home && <House x={770} y={470} size={1.02} colors={far} />}
       <path d="M0 560C220 500 420 530 620 500S800 470 960 480V800H0z" fill={hill(1)} />
       {!home && <path d="M752 482C640 520 800 552 640 582S470 606 430 640" fill="none" stroke={p.path} strokeWidth="10" strokeLinecap="round" strokeDasharray="1 22" />}
       <path d="M0 620C160 590 330 600 520 632S800 680 960 640V800H0z" fill={hill(2)} />
-      {home ? <g transform="translate(145 -40) scale(1.6)"><OneHouse dark={dark} glow={glow} home={home} /></g> : <House x={300} y={622} size={1.8} colors={still ? { ...near, window: p.second.window } : near} child={!still} glow={glow} off={wakes ? p.second.window : undefined} />}
+      {home ? <g transform="translate(145 -40) scale(1.6)"><OneHouse dark={dark} glow={glow} home={home} /></g> : <>{seeks && <Shine at={WIDE_NEAR} glow={glow} name="looks one" />}<House x={300} y={622} size={1.8} colors={still || unknown ? { ...near, window: p.second.window } : near} child={!still && !unknown} glow={glow} off={wakes ? p.second.window : undefined} />{seeks && <Seeker p={p} glow={glow} near={WIDE_NEAR} far={WIDE_FAR} wide />}</>}
     </>
   );
 }
 interface SceneProps { dark: boolean; label: string }
 /** For the moment that evening comes: `still` is the day before the light is on, `wakes` is the evening when it comes on. */
-interface Dusk { still?: boolean | undefined; wakes?: boolean | undefined }
-export function TodayScene({ dark, label, at, still, wakes }: SceneProps & Dusk & { at: Slot }) {
+interface Dusk { still?: boolean | undefined; wakes?: boolean | undefined; unknown?: Unknown | undefined }
+export function TodayScene({ dark, label, at, still, wakes, unknown }: SceneProps & Dusk & { at: Slot }) {
   const p = palette(dark);
   const [near, far] = nearAndFar(p, at);
+  const seeks = unknown === 'seeks';
   return (
     <Frame dark={dark} label={label} box={[390, 560, 0]} skyHeight={440} className="tall">
       {({ hill, glow }) => <>
-        {dark ? <Stars /> : <><Light dark={false} x={318} y={196} /><Cloud x={210} y={240} size={0.8} color="#fff" opacity={0.75} /><Cloud x={70} y={214} size={0.6} color="#fff" opacity={0.6} /></>}
-        <Hills dark={dark} hill={hill} far={far}><House x={108} y={424} size={1.12} colors={still ? { ...near, window: p.second.window } : near} child={!still} glow={glow} off={wakes ? p.second.window : undefined} /></Hills>
+        <g className="weather">{dark ? <Stars /> : <><Light dark={false} x={318} y={196} /><Cloud x={210} y={240} size={0.8} color="#fff" opacity={0.75} /><Cloud x={70} y={214} size={0.6} color="#fff" opacity={0.6} /></>}</g>
+        <Hills dark={dark} hill={hill} far={far} under={seeks && <Shine at={FAR} glow={glow} name="looks two" />}>
+          {seeks && <Shine at={NEAR} glow={glow} name="looks one" />}
+          <House x={108} y={424} size={1.12} colors={still || unknown ? { ...near, window: p.second.window } : near} child={!still && !unknown} glow={glow} off={wakes ? p.second.window : undefined} />
+          {seeks && <Seeker p={p} glow={glow} near={NEAR} far={FAR} />}
+        </Hills>
       </>}
     </Frame>
   );
 }
 /** For a computer and, centered, for a tablet. With `home` it shows one house. */
-export function WideScene({ dark, label, moon, at = 'A', home, centered, still, wakes }: SceneProps & Dusk & { moon?: boolean; at?: Slot; home?: readonly boolean[] | undefined; centered?: boolean }) {
+export function WideScene({ dark, label, moon, at = 'A', home, centered, still, wakes, unknown }: SceneProps & Dusk & { moon?: boolean; at?: Slot; home?: readonly boolean[] | undefined; centered?: boolean }) {
   return (
     <Frame dark={dark} label={label} box={[960, 800, 0]} skyHeight={640} className="wide" crop={centered ? 'xMidYMax slice' : 'xMinYMax slice'}>
       {({ hill, glow }) => <>
         {dark ? <><Stars dx={2.4} dy={70} from={420} />{moon && <Light dark x={620} y={190} />}</> : centered ? <><Light dark={false} x={800} y={270} /><Cloud x={530} y={370} size={1} color="#fff" opacity={0.75} /></> : <><Light dark={false} x={640} y={250} /><Cloud x={470} y={300} size={1.3} color="#fff" opacity={0.75} /><Cloud x={790} y={240} size={1} color="#fff" opacity={0.6} /></>}
-        <WideHills dark={dark} hill={hill} glow={glow} at={at} home={home} still={still} wakes={wakes} />
+        <WideHills dark={dark} hill={hill} glow={glow} at={at} home={home} still={still} wakes={wakes} unknown={unknown} />
       </>}
     </Frame>
   );
@@ -193,7 +213,7 @@ function OneHouse({ dark, glow, home }: { dark: boolean; glow: string; home: rea
   const c = p.first;
   return (
     <>
-      <ellipse cx="195" cy="352" rx="190" ry="128" fill={glow} />
+      {home.some(Boolean) && <ellipse cx="195" cy="352" rx="190" ry="128" fill={glow} />}
       <defs>
         <linearGradient id={`${id}w`}><stop stopColor={c.wall} /><stop offset="1" stopColor={c.wall2} /></linearGradient>
         <linearGradient id={`${id}r`} gradientUnits="userSpaceOnUse" x1="62" x2="328"><stop stopColor={c.roof} /><stop offset="1" stopColor={c.roof2} /></linearGradient>

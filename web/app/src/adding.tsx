@@ -3,7 +3,7 @@
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { EARLIER, she, TODAY } from './demo.ts';
 import { CloseIcon, NextIcon } from './icons.tsx';
-import { Arrows, EARLIEST, Facts, go, Heading, LATEST, MonthGrid, nightClass, order, Top, to, type Shared, type View } from './parts.tsx';
+import { Arrows, EARLIEST, Facts, go, Heading, LATEST, MonthGrid, nightClass, Note, order, Top, to, type Shared, type View } from './parts.tsx';
 import { canAsk, effect, homeOn, monthOf, pick, type Day, type Month, type Slot } from './plan.ts';
 import { HouseKey, Person, WalkScene } from './scene.tsx';
 import { clock, dayNumber, longDate, monthName, nearDay, nightsText, of, shortDate, weekdayName } from './words.ts';
@@ -39,11 +39,12 @@ function PickMonth({ s, chosen, choose, move, picked, allowed, children }: { s: 
 
 const AGAIN = ['Only once', 'Every week'] as const;
 const TELL = ['The evening before', 'An hour before', 'Not at all'] as const;
-type Part = 'what' | 'day' | 'time' | 'who';
+type Part = 'day' | 'time' | 'who';
 export function AddEvent({ s }: { s: Shared }) {
   const { family } = s;
   const people = [...family.people.map((p) => p.name).filter((n) => n !== family.child.name), 'Grandma'];
-  const [part, setPart] = useState<Part>('what');
+  const [part, setPart] = useState<Part>('who');
+  const [writing, setWriting] = useState(false);
   const [what, setWhat] = useState('');
   const [when, setWhen] = useState<Day>(() => later(s.place.day));
   const [time, setTime] = useState('09:00');
@@ -54,12 +55,17 @@ export function AddEvent({ s }: { s: Shared }) {
   const id = useId();
   const near = when === TODAY ? 'today' : when === TODAY + 1 ? 'tomorrow' : when - TODAY < 7 ? weekdayName(when) : longDate(when);
   const chip = (p: Part, words: string, label: string) => (
-    <button type="button" className="chip" aria-pressed={part === p} onClick={() => setPart(p)}><span className="sr">{label}: </span>{words}</button>
+    <button type="button" className="chip" aria-pressed={part === p} onClick={() => { setPart(p); setWriting(false); }}><span className="sr">{label}: </span>{words}</button>
   );
+  // Written where it stands. It stays open while its menu is used.
+  const left = () => setTimeout(() => { if (document.activeElement !== field.current && !document.querySelector('.selection')) setWriting(false); });
+  const subject = writing
+    ? <span className="chip writing"><span aria-hidden="true">{what || 'something'}</span><input ref={field} value={what} aria-label={`What ${family.child.name} has`} maxLength={TITLE_LENGTH} size={1} autoComplete="off" enterKeyHint="done" placeholder="something" autoFocus onChange={(e) => setWhat(e.target.value)} onBlur={left} /></span>
+    : <button type="button" className="chip" onClick={() => setWriting(true)}><span className="sr">What: </span>{what.trim() || 'something'}</button>;
   const save = (e: FormEvent) => {
     e.preventDefault();
     const title = what.trim().replace(/\s+/g, ' ');
-    if (!title) { setPart('what'); s.say(`Write what ${family.child.name} has first`); requestAnimationFrame(() => field.current?.focus()); return; }
+    if (!title) { setWriting(true); s.say(`Write what ${family.child.name} has first`); requestAnimationFrame(() => field.current?.focus()); return; }
     s.add({ day: when, time, title: title.charAt(0).toUpperCase() + title.slice(1), along: who ?? '', weekly: again === 1, unsent: s.offline !== null });
     s.say(s.offline === null ? `${title.charAt(0).toUpperCase()}${title.slice(1)} is in the calendar` : 'Safe here. It goes out by itself later');
     go('calendar', when);
@@ -69,9 +75,8 @@ export function AddEvent({ s }: { s: Shared }) {
       <Kinds s={s} on="add" />
       <form onSubmit={save}>
         <Heading className="sr">Add an event</Heading>
-        <p className="sentence">{family.child.name} has {chip('what', what.trim() || 'something', 'What')} {near.startsWith('to') ? '' : 'on '}{chip('day', near, 'Day')} at {chip('time', clock(time).shown, 'Time')} {who ? <>with {chip('who', who, 'Who goes along')}</> : chip('who', 'alone', 'Who goes along')}</p>
+        <p className="sentence">{family.child.name} has {subject} {near.startsWith('to') ? '' : 'on '}{chip('day', near, 'Day')} at {chip('time', clock(time).shown, 'Time')} {who ? <>with {chip('who', who, 'Who goes along')}</> : chip('who', 'alone', 'Who goes along')}</p>
         <div className="editor">
-          {part === 'what' && <><label htmlFor={id}>What is it?</label><input ref={field} id={id} className="field" value={what} maxLength={TITLE_LENGTH} autoComplete="off" placeholder="swimming" onChange={(e) => setWhat(e.target.value)} /></>}
           {part === 'day' && <PickMonth s={s} chosen={when} choose={setWhen} picked={(d) => d === when} allowed={(d) => d >= TODAY} />}
           {part === 'time' && <><label htmlFor={id}>What time?</label><input id={id} className="field" type="time" value={time} required onChange={(e) => { if (e.target.value) setTime(e.target.value); }} /></>}
           {part === 'who' && <fieldset><legend>Who goes along?</legend><div className="people">{people.map((name) => (
@@ -79,7 +84,7 @@ export function AddEvent({ s }: { s: Shared }) {
           ))}</div></fieldset>}
         </div>
         <Facts items={[{ label: 'Again', value: AGAIN[again] ?? '', press: () => setAgain((again + 1) % AGAIN.length) }, { label: 'Tell us', value: TELL[tell] ?? '', press: () => setTell((tell + 1) % TELL.length) }]} />
-        <div className="foot"><button className="button" type="submit">Add it</button></div>
+        <div className="foot"><Note s={s} /><button className="button" type="submit">Add it</button></div>
       </form>
     </main>
   );

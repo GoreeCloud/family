@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Uses the finished build in a real Chrome: node tests/browser.mjs dist
+// Uses the finished builds in a real Chrome: node tests/browser.mjs dist dist-demo
 // Set CHROME to the browser. Nothing leaves this computer.
 import assert from 'node:assert/strict';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -7,42 +7,50 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { chromium } from 'playwright-core';
+import { problems as demoProblems } from '../scripts/demo.mjs';
 import { writeWorker } from '../scripts/worker.mjs';
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain' };
 const folder = await mkdtemp(join(tmpdir(), 'family-browser-'));
 await cp(process.argv[2] ?? 'dist', folder, { recursive: true });
+const demoFolder = process.argv[3] ?? 'dist-demo';
 let open = true;
 const server = createServer(async (q, r) => {
   // Below a folder, because the app must not depend on the top of a site.
-  const path = normalize(new URL(q.url, 'http://x').pathname).replace(/^\/family\//, '') || 'index.html';
+  const asked = normalize(new URL(q.url, 'http://x').pathname);
+  const demo = asked.startsWith('/try/');
+  const path = asked.replace(/^\/(family|try)\//, '') || 'index.html';
   if (!open) { r.destroy(); return; }
   try {
-    const body = await readFile(join(folder, path));
+    const body = await readFile(join(demo ? demoFolder : folder, path));
     r.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' }).end(body);
   } catch { r.writeHead(404).end(); }
 });
 await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
 const BASE = `http://127.0.0.1:${server.address().port}/family/`;
+const DEMO = `http://127.0.0.1:${server.address().port}/try/`;
 const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome' });
 let checks = 0;
 const ok = (value, text) => { checks += 1; assert.ok(value, text); };
 const same = (a, b, text) => { checks += 1; assert.deepEqual(a, b, text); };
 
-async function window_(options = {}) {
+async function window_({ base = BASE, clock, ...options } = {}) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', ...options });
   const page = await context.newPage();
+  if (clock) await page.clock.install({ time: new Date('2026-12-26T09:12:00') });
   const problems = [];
   page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !m.text().includes('blocked by Playwright')) problems.push(`${m.text()} ${m.location().url}`); });
   page.on('pageerror', (e) => problems.push(String(e)));
-  page.on('request', (q) => { if (!q.url().startsWith(BASE)) problems.push(`outside: ${q.url()}`); });
-  const visit = async (place) => { await page.goto('about:blank'); await page.goto(BASE + place); await page.waitForSelector('h1'); await page.evaluate(() => document.fonts.ready); };
+  page.on('request', (q) => { if (!q.url().startsWith(base)) problems.push(`outside: ${q.url()}`); });
+  const visit = async (place) => { await page.goto('about:blank'); await page.goto(base + place); await page.waitForSelector('h1'); await page.evaluate(() => document.fonts.ready); };
   // The text size that a person sets in the browser, not a zoom.
   const textSize = async (standard) => { await (await context.newCDPSession(page)).send('Page.setFontSizes', { fontSizes: { standard } }); };
   return { context, page, problems, visit, textSize };
 }
 const PLACES = ['#/sign-in', '#/today', '#/calendar', '#/calendar/2027-05-01', '#/calendar/2026-12-29', '#/request', '#/lost', '#/child', '#/to-do', '?family=one#/today', '?family=one#/calendar', '?family=one#/child', '?family=one#/to-do',
-  '#/add', '#/add/2027-01-15', '#/ask', '?asked=yes#/ask', '?asked=yes#/requests', '#/requests', '#/emergency', '#/health', '#/school', '#/sizes', '#/papers', '#/settings', '#/profile', '#/privacy', '#/ai', '#/labs', '?labs=ideas#/labs', '?labs=ideas#/settings', '#/support', '#/setup/1', '#/setup/2', '#/setup/3', '#/setup/4', '?today=free#/today', '?family=one&today=free#/today', '?family=one#/settings', '?family=one#/ask'];
+  '#/add', '#/add/2027-01-15', '#/ask', '?asked=yes#/ask', '?asked=yes#/requests', '#/requests', '#/emergency', '#/health', '#/school', '#/sizes', '#/papers', '#/settings', '#/profile', '#/privacy', '#/ai', '#/labs', '?labs=ideas#/labs', '?labs=ideas#/settings', '#/support', '#/setup/1', '#/setup/2', '#/setup/3', '#/setup/4', '?today=free#/today', '?family=one&today=free#/today', '?family=one#/settings', '?family=one#/ask',
+  '?plans=never#/today', '?plans=never#/calendar', '?plans=never#/child', '?plans=never#/add/2027-01-15', '?plans=gone#/today', '?plans=unsure#/calendar', '?family=one&plans=never#/today', '?family=one&plans=never#/calendar', '?family=one&plans=gone#/today'];
+const DEMO_PLACES = ['', '#/today', '#/calendar', '#/add', '#/ask', '#/request', '#/child', '#/to-do', '#/emergency', '#/health', '#/school', '#/settings', '#/support', '#/labs', '#/setup/1', '#/setup/2', '#/setup/4'];
 const measure = () => {
   const visible = (e) => { const b = e.getBoundingClientRect(); const c = getComputedStyle(e); return b.width > 0 && b.height > 0 && c.visibility !== 'hidden'; };
   const controls = [...document.querySelectorAll('a[href], button, input')].filter((e) => visible(e) && !e.classList.contains('skip'));
@@ -81,6 +89,20 @@ try {
       }
       same(w.problems, [], `${width} ${colorScheme}`);
       await w.context.close();
+      const d = await window_({ base: DEMO, viewport: { width, height }, colorScheme });
+      for (const large of width === 390 || width === 1280 ? [false, true] : [false]) for (const place of DEMO_PLACES) {
+        await d.textSize(large ? 32 : 16);
+        await d.visit(place);
+        const m = await d.page.evaluate(measure);
+        const where = `demo ${place} at ${width} ${colorScheme}${large ? ' with large text' : ''}`;
+        ok(m.wide <= 0, `${where}: ${m.wide}px too wide`);
+        same([m.cut, m.split, m.small], [[], [], []], `${where}: cut off, split or too small`);
+        same([m.heads, m.mains, m.nameless, m.ids], [1, 1, 0, 0], `${where}: structure`);
+        const says = await d.page.evaluate(() => { const s = document.querySelector('.strip-top'); return [s ? s.innerText.replace(/\s+/g, ' ') : document.querySelector('main').innerText.includes('This is a demo'), document.querySelectorAll('main input').length > 0 && !document.querySelector('main').innerText.includes('Please don’t enter anything real.'), s ? s.scrollHeight > s.clientHeight + 1 : false]; });
+        same(says, [place === '' ? true : 'Demo. Nobody here is real. Start over', false, false], `${where}: says that it is a demo`);
+      }
+      same(d.problems, [], `demo ${width} ${colorScheme}`);
+      await d.context.close();
     }
   }
   // Nothing at the end of a page may hide behind the floating bar.
@@ -148,7 +170,7 @@ try {
   // An event: what is missing is asked for, and what was written is text and nothing else.
   { const w = await window_(); await w.visit('#/add/2027-01-15'); const press = (n) => w.page.locator('.chip').nth(n).click();
     await w.page.click('text=Add it'); same(await text(w, '.message'), 'Write what Mia has first'); await w.page.waitForFunction(() => document.activeElement.tagName === 'INPUT');
-    await w.page.fill('.field', ' <b>chess</b>  club '); await press(2); await w.page.fill('.field', '15:30'); await press(3); same(await w.page.locator('.people [aria-pressed="true"]').innerText(), 'Sam');
+    await w.page.fill('.writing input', ' <b>chess</b>  club '); await press(2); await w.page.fill('.field', '15:30'); await press(3); same(await w.page.locator('.people [aria-pressed="true"]').innerText(), 'Sam');
     await w.page.click('.people >> text=Grandma'); await w.page.click('text=Again'); ok((await text(w, '.sentence')).includes('Grandma'));
     await press(1); await w.page.click('[aria-label^="Wednesday, January 20"]'); await w.page.click('text=Add it'); await title(w, 'Calendar');
     ok((await text(w, 'main')).includes('<b>chess</b> club') && (await text(w, 'main')).includes('With Grandma') && (await text(w, 'main')).includes('3:30'));
@@ -201,7 +223,7 @@ try {
     await w.page.click('text=Good'); await title(w, 'Calendar'); same(await w.page.locator('text=You asked').count(), 0); await w.page.evaluate(() => { location.hash = '#/requests'; }); await title(w, 'Requests'); ok((await text(w, 'main')).includes('Your request ended') && (await text(w, 'main')).includes('December 27 and 28, after your yes to Jo')); ok(!(await text(w, 'main')).includes('Waiting for')); same(w.problems, []); await w.context.close(); }
   // Without a connection: what is here stays, a new event waits, and nothing is agreed.
   { const w = await window_(); await w.visit('#/today'); await w.context.setOffline(true); await w.page.waitForSelector('.offline'); ok((await text(w, '.offline')).includes('No connection'));
-    await w.page.click('[aria-label="Add something"]'); await w.page.fill('.field', 'dentist'); await w.page.locator('.chip').nth(2).click(); await w.page.fill('.field', '15:30'); await w.page.click('text=Add it'); await title(w, 'Calendar'); ok((await text(w, 'main')).includes('You added this, not sent yet'));
+    await w.page.click('[aria-label="Add something"]'); await w.page.locator('.chip').first().click(); await w.page.fill('.writing input', 'dentist'); await w.page.locator('.chip').nth(2).click(); await w.page.fill('.field', '15:30'); await w.page.click('text=Add it'); await title(w, 'Calendar'); ok((await text(w, 'main')).includes('You added this, not sent yet'));
     await w.page.click('[aria-label^="Sunday, December 27"]'); await w.page.click('text=Jo asks to have Mia'); await w.page.click('text=Yes, that works'); await w.page.waitForFunction(() => document.querySelector('.message').textContent === 'Answering needs a connection'); same(await w.page.title(), 'Request – Family');
     await w.context.setOffline(false); await w.page.waitForFunction(() => document.querySelector('.message').textContent.startsWith('Connected again')); await w.page.click('[aria-label="Back"]'); await w.page.click('nav >> text=Today'); await title(w, 'Today'); same(await w.page.locator('.offline').count(), 0); ok((await text(w, 'main')).includes('With Sam')); // Chrome asks for the icon of its own tab. In the app that comes from the service worker, which is off here.
     same(w.problems.filter((p) => !/ERR_INTERNET_DISCONNECTED \S+\/favicon\.(svg|ico)$/.test(p)), []); await w.context.close(); }
@@ -213,6 +235,77 @@ try {
     same(await w.page.evaluate(() => [...document.querySelectorAll('.leaves, .arrives, .walker')].map((e) => [e.getAttribute('class'), getComputedStyle(e).opacity])), [['arrives', '1'], ['arrives', '1'], ['leaves', '1'], ['walker', '0']], 'the light is where the child is'); same(w.problems, []); await w.context.close();
     const still = await window_({ colorScheme: 'dark', reducedMotion: 'reduce' }); await still.visit('#/today'); same(await still.page.evaluate(() => [document.getAnimations().length, getComputedStyle(document.querySelector('.daylight')).display]), [0, 'none']);
     await still.visit('#/request'); await still.page.click('text=Yes, that works'); await title(still, 'Agreed'); same(await still.page.evaluate(() => [document.getAnimations().length, ...['.leaves', '.arrives', '.walker'].map((q) => getComputedStyle(document.querySelector(q)).opacity)]), [0, '1', '1', '0']); await still.context.close(); }
+
+  // Waiting: the houses are dark, a light goes between them, and what is known is real from the start. When the plans come, the light stays where the child is.
+  { const w = await window_({ clock: true, reducedMotion: 'no-preference' }); await w.visit('?plans=slow#/today'); same(await w.page.title(), 'Today – Family');
+    same(await w.page.locator('main').getAttribute('aria-busy'), 'true'); same(await w.page.locator('.seeker').count(), 1); ok(!/Mia is|Jo|Haircut/.test(await text(w, 'main')), 'nothing is said that is not known'); ok((await text(w, 'main')).includes('Saturday morning')); same(await w.page.locator('.dock a').count(), 5);
+    ok((await w.page.evaluate(() => document.getAnimations().map((a) => a.animationName))).includes('go'), 'the light moves');
+    await w.page.click('nav >> text=Calendar'); await title(w, 'Calendar'); same(await text(w, 'h1'), 'December'); same(await w.page.locator('.night.unknown').count(), 35); same(await w.page.locator('.night:is(.first, .second), .ringed').count(), 0, 'no night has a home yet'); ok(!(await text(w, '.keys')).includes('night'));
+    await w.page.click('[aria-label="Later month"]'); ok((await text(w, 'h1')).startsWith('January')); await w.page.click('nav >> text=Mia'); await title(w, 'Mia'); same(await w.page.locator('.seeker').count(), 1); ok(!(await text(w, 'main')).includes('At Sam'));
+    await w.page.click('[aria-label="Add something"]'); await title(w, 'Add an event'); await w.page.locator('.chip').nth(1).click(); same(await w.page.locator('.night:is(.first, .second)').count(), 0); await w.page.click('[aria-label="Close"]'); await title(w, 'Today');
+    await w.page.clock.runFor(6_500); await w.page.waitForFunction(() => document.querySelector('h1').textContent === 'Mia is at Sam’s'); same(await w.page.locator('.seeker').count(), 0); same(await w.page.locator('.stage.soon .lamp').count(), 1, 'the light comes on in the right house');
+    await w.page.clock.runFor(2_500); await w.page.click('nav >> text=Calendar'); await title(w, 'Calendar'); await w.page.click('nav >> text=Today'); await title(w, 'Today'); same(await w.page.locator('.stage.soon').count(), 0, 'only once');
+    // What is here stays while Family looks for news.
+    await w.context.setOffline(true); await w.page.waitForSelector('.offline'); await w.context.setOffline(false); await w.page.waitForSelector('.offline', { state: 'detached' }); same([await text(w, 'h1'), await w.page.locator('.seeker').count()], ['Mia is at Sam’s', 0]); same(w.problems.filter((p) => !/ERR_INTERNET_DISCONNECTED \S+\/favicon\.(svg|ico)$/.test(p)), []); await w.context.close(); }
+  { const w = await window_({ viewport: { width: 1280, height: 800 } }); await w.visit('#/today'); same(await w.page.locator('.side .dot').count(), 1); await w.visit('?plans=never#/today'); same([await w.page.locator('nav >> text=Requests').count(), await w.page.locator('.side .dot').count()], [1, 0], 'nobody knows yet whether something is new'); await w.context.close(); }
+  // In the evening the day is not played again after a wait, and with less movement the light stands still on the path.
+  { const w = await window_({ colorScheme: 'dark', clock: true }); await w.visit('?plans=slow#/today'); await w.page.clock.runFor(6_500); await w.page.waitForSelector('.stage.soon'); same(await w.page.locator('.daylight').count(), 0); await w.context.close();
+    const still = await window_({ reducedMotion: 'reduce' }); for (const place of ['?plans=never#/today', '?plans=never#/calendar']) { await still.visit(place); same(await still.page.evaluate(() => document.getAnimations().length), 0, `${place} stands still`); }
+    await still.visit('?plans=never&again#/today'); same(await still.page.evaluate(() => [getComputedStyle(document.querySelector('.seeker')).opacity, ...[...document.querySelectorAll('.looks')].map((e) => getComputedStyle(e).opacity)]), ['1', '0', '0', '0', '0']); await still.context.close(); }
+  // No answer: after a long wait the page says what was checked, asks again by itself, and has a button.
+  { const w = await window_({ clock: true }); await w.visit('?plans=never#/today'); await w.page.clock.runFor(14_000); same(await w.page.locator('.seeker').count(), 1, 'still waiting'); await w.page.clock.runFor(2_000); await w.page.waitForSelector('text=No answer yet');
+    ok((await text(w, 'main')).includes('Your connection works. The server that holds your family’s plans does not answer.')); ok(/9:12, just now/.test(await text(w, 'main'))); ok(/By itself in (19|20) seconds/.test(await text(w, 'main'))); same(await w.page.locator('.dock').count(), 0);
+    const button = w.page.getByRole('button', { name: 'Try now' }); await button.click(); ok(await button.isDisabled(), 'one try at a time'); ok((await text(w, 'main')).includes('Right now')); await w.page.clock.runFor(16_000); await w.page.waitForFunction(() => /By itself in (39|40) seconds/.test(document.querySelector('main').innerText)); ok(await button.isEnabled());
+    await w.page.click('[aria-label="Settings and profile"]'); await title(w, 'Settings'); await w.page.click('[aria-label="Back"]'); await title(w, 'Today'); same(await text(w, 'h1'), 'No answer yet');
+    await w.visit('?plans=gone#/emergency'); same(await text(w, 'h1'), 'Peanut allergy', 'the emergency card never waits'); await w.visit('?plans=never#/emergency'); same(await text(w, 'h1'), 'Peanut allergy');
+    await w.visit('?plans=unsure#/today'); await w.page.waitForSelector('text=No answer yet'); ok(!(await text(w, 'main')).includes('connection works'), 'only said when it was checked');
+    await w.visit('?plans=back#/calendar'); await w.page.waitForSelector('text=No answer yet'); await w.page.clock.runFor(20_500); await w.page.waitForSelector('.night.first'); same(await text(w, 'h1'), 'December', 'it came back by itself');
+    await w.visit('?plans=gone&off#/today'); await w.page.waitForSelector('text=No answer yet'); await w.context.setOffline(true); await w.page.waitForSelector('.offline'); ok((await text(w, '.offline')).includes('No connection'), 'a lost connection is another page'); await w.context.close(); }
+
+  // Selected words and their menu.
+  const select = (w, q, words) => w.page.evaluate(([where, t]) => { for (const e of document.querySelectorAll(where)) { const walk = document.createTreeWalker(e, 4); while (walk.nextNode()) { const i = walk.currentNode.data.indexOf(t); if (i < 0) continue; const r = document.createRange(); r.setStart(walk.currentNode, i); r.setEnd(walk.currentNode, i + t.length); getSelection().removeAllRanges(); getSelection().addRange(r); const b = r.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; } } throw new Error(`No ${t}`); }, [q, words]);
+  const board = (w) => w.page.evaluate(() => navigator.clipboard.readText());
+  const inView = (w) => w.page.evaluate(() => { const b = document.querySelector('.selection').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight; });
+  const MAY = ['clipboard-read', 'clipboard-write'];
+  // With a finger.
+  { const w = await window_({ hasTouch: true, permissions: MAY }); const bar = w.page.getByRole('toolbar', { name: 'Selected words' }); await w.visit('#/health'); await w.page.touchscreen.tap(300, 60); await select(w, '.notice', 'blue bag'); await bar.waitFor(); same(await bar.getByRole('button').allInnerTexts(), ['Copy', 'Copy line', 'Select all'], 'nothing that does not work here'); ok(await inView(w));
+    same(await w.page.evaluate(() => getSelection().toString()), 'blue bag', 'the words stay selected'); await bar.getByRole('button', { name: 'Copy', exact: true }).tap(); await w.page.waitForSelector('.message.done'); same([await board(w), await text(w, '.message'), await bar.count()], ['blue bag', 'Copied “blue bag”', 0]);
+    await select(w, '.notice', 'blue bag'); await bar.waitFor(); await bar.getByRole('button', { name: 'Copy line' }).tap(); await w.page.waitForFunction(() => document.querySelector('.message').textContent.includes('EpiPen')); same([await board(w), await text(w, '.message')], ['EpiPen in the blue bag, good until June', 'Copied “EpiPen in the blue bag…”']);
+    await select(w, '.rows', 'Fever'); await bar.waitFor(); await bar.getByRole('button', { name: 'Copy line' }).tap(); await w.page.waitForFunction(() => document.querySelector('.message').textContent.includes('Nov 3')); same(await board(w), 'Nov 3, Fever, At home for two days, at Jo’s');
+    await select(w, '.rows', 'Fever'); await bar.waitFor(); await bar.getByRole('button', { name: 'Select all' }).tap(); await bar.getByRole('button', { name: 'Copy lines' }).waitFor(); await bar.getByRole('button', { name: 'Copy lines' }).tap(); await w.page.waitForFunction(() => document.querySelector('.message').textContent.includes('Health')); const all = (await board(w)).split('\n'); same([all[0], all.at(-1), new Set(all).size], ['Health', 'Aug 14, Broken wrist, Healed on September 20', all.length], 'each line once');
+    await select(w, '.rows', 'Fever'); await bar.waitFor(); await w.page.evaluate(() => scrollTo(0, 60)); ok(await inView(w)); await w.page.touchscreen.tap(200, 120); await bar.waitFor({ state: 'detached' });
+    // Words that can be changed.
+    await w.visit('#/add'); await w.page.locator('.chip').first().tap(); await w.page.keyboard.type('chess club'); const input = w.page.locator('.writing input'); await input.evaluate((e) => e.setSelectionRange(0, 5)); await bar.waitFor(); same(await bar.getByRole('button').allInnerTexts(), ['Copy', 'Cut', 'Paste', 'Select all']); ok(await inView(w));
+    await bar.getByRole('button', { name: 'Cut' }).tap(); await w.page.waitForFunction(() => document.querySelector('.message').textContent === 'Cut “chess”'); same([await input.inputValue(), await board(w)], [' club', 'chess']); await w.page.keyboard.press('Control+z'); same(await input.inputValue(), 'chess club', 'undo brings it back');
+    await w.page.evaluate(() => navigator.clipboard.writeText('<b>book</b>\n\u202Eclub\u0007 ' + 'x'.repeat(200))); await input.evaluate((e) => e.setSelectionRange(0, 10)); await bar.waitFor(); await bar.getByRole('button', { name: 'Paste' }).tap(); await w.page.waitForFunction(() => document.querySelector('.writing input').value.startsWith('<b>book</b> club x')); same((await input.inputValue()).length, 60, 'never longer than the field allows');
+    await w.page.keyboard.press('Control+z'); same(await input.inputValue(), 'chess club'); await input.evaluate((e) => e.setSelectionRange(0, 5)); await bar.waitFor(); await bar.getByRole('button', { name: 'Select all' }).tap(); same(await input.evaluate((e) => [e.selectionStart, e.selectionEnd]), [0, 10]);
+    await w.page.touchscreen.tap(200, 500); await w.page.click('text=Add it'); await title(w, 'Calendar'); ok((await text(w, 'main')).includes('Chess club'), 'what the menu did counts'); same(w.problems, []); await w.context.close(); }
+  // With a mouse and a keyboard.
+  { const w = await window_({ viewport: { width: 1280, height: 800 }, permissions: MAY }); const menu = w.page.getByRole('menu', { name: 'Selected words' }); const taken = () => w.page.evaluate(() => window.taken); await w.visit('#/today'); await w.page.evaluate(() => addEventListener('contextmenu', (e) => { window.taken = e.defaultPrevented; }));
+    const at = await select(w, '.rows small', 'Leave at 1:40'); await new Promise((next) => setTimeout(next, 400)); same(await menu.count() + await w.page.getByRole('toolbar').count(), 0, 'selecting alone opens nothing with a mouse'); await w.page.mouse.click(...at, { button: 'right' }); await menu.waitFor(); same(await taken(), true); ok(await inView(w));
+    same((await menu.getByRole('menuitem').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')), ['Copy Ctrl C', 'Copy line', 'Select all Ctrl A']); const on = () => w.page.evaluate(() => document.activeElement.textContent); ok((await on()).startsWith('Copy')); await w.page.keyboard.press('ArrowDown'); same(await on(), 'Copy line'); await w.page.keyboard.press('ArrowUp'); await w.page.keyboard.press('ArrowUp'); ok((await on()).startsWith('Select all')); await w.page.keyboard.press('Home'); await w.page.keyboard.press('ArrowDown'); await w.page.keyboard.press('Enter');
+    await w.page.waitForSelector('.message.done'); same(await board(w), '2:00 PM, Haircut, Leave at 1:40', 'the spoken time, once');
+    await w.page.mouse.click(...await select(w, '.rows small', 'Leave at 1:40'), { button: 'right' }); await menu.waitFor(); await w.page.keyboard.press('Escape'); same(await menu.count(), 0); same(await w.page.evaluate(() => getSelection().toString()), 'Leave at 1:40');
+    await w.page.keyboard.press('Control+c'); same(await board(w), 'Leave at 1:40', 'the keys of the device work'); await w.page.keyboard.down('Shift'); await w.page.mouse.click(...at, { button: 'right' }); await w.page.keyboard.up('Shift'); same([await taken(), await menu.count()], [false, 0], 'Shift opens the menu of the browser');
+    await w.page.evaluate(() => getSelection().removeAllRanges()); await w.page.mouse.click(700, 700, { button: 'right' }); same([await taken(), await menu.count()], [false, 0], 'without selected words, the browser has its own');
+    await w.visit('#/settings'); await w.page.evaluate(() => navigator.clipboard.writeText('labs')); const box = w.page.locator('input').first(); await box.click({ button: 'right' }); await menu.waitFor(); same(await menu.getByRole('menuitem').count(), 1, 'an empty field only takes'); await w.page.keyboard.press('Enter'); await w.page.waitForFunction(() => document.querySelector('input').value === 'labs'); same(await w.page.evaluate(() => document.activeElement.tagName), 'INPUT'); same(await w.page.locator('.menu li').count(), 1);
+    await box.press('Control+a'); await box.press('ContextMenu'); await menu.waitFor(); same(await menu.getByRole('menuitem').count(), 4); await w.page.keyboard.press('Control+x'); await w.page.waitForFunction(() => document.querySelector('input').value === ''); same(await board(w), 'labs');
+    await w.visit('#/add'); await w.page.locator('.chip').nth(2).click(); await w.page.locator('.field').click({ button: 'right' }); same(await menu.count(), 0, 'a time keeps the menu of the device'); same(w.problems, []); await w.context.close(); }
+  // When the browser refuses, Family says so and changes nothing. The clipboard is read only for “Paste”.
+  { const w = await window_({ hasTouch: true }); await w.context.addInitScript(() => { window.reads = 0; Object.defineProperty(navigator, 'clipboard', { value: { readText: () => { window.reads += 1; return Promise.reject(new Error('no')); }, writeText: () => Promise.reject(new Error('no')) } }); document.execCommand = ((real) => (name, ...rest) => name !== 'copy' && real.call(document, name, ...rest))(document.execCommand); });
+    await w.visit('#/add'); await w.page.locator('.chip').first().tap(); await w.page.keyboard.type('chess'); const bar = w.page.getByRole('toolbar'); const input = w.page.locator('.writing input'); const pick = async () => { await input.evaluate((e) => e.setSelectionRange(0, 0)); await bar.waitFor({ state: 'detached' }); await input.evaluate((e) => e.select()); await bar.waitFor(); }; await pick();
+    await bar.getByRole('button', { name: 'Cut' }).tap(); await w.page.waitForFunction(() => document.querySelector('.message').textContent.includes('does not let Family copy')); same(await input.inputValue(), 'chess', 'nothing is lost'); same(await w.page.evaluate(() => window.reads), 0); await pick(); await bar.getByRole('button', { name: 'Paste' }).tap(); await w.page.waitForFunction(() => document.querySelector('.message').textContent.includes('pastes only with')); same([await input.inputValue(), await w.page.evaluate(() => window.reads)], ['chess', 1]); await w.context.close(); }
+
+  // The public demo: a build of its own, with nothing that leads anywhere, and nothing left behind.
+  { same(await demoProblems(demoFolder), []); ok((await demoProblems(folder)).length > 2, 'the check finds what the app has and a demo must not have');
+    const w = await window_({ base: DEMO, serviceWorkers: 'allow' }); await w.visit(''); same([await w.page.title(), await text(w, 'h1'), await w.page.locator('.strip-top').count()], ['Try Family', 'Try Family', 0]); await w.page.click('text=Look around'); await w.page.waitForFunction(() => document.title === 'Today – Family demo');
+    await w.page.click('[aria-label="Add something"]'); await w.page.locator('.chip').first().click(); await w.page.fill('.writing input', 'chess'); await w.page.click('text=Add it'); await w.page.waitForFunction(() => document.querySelector('main').innerText.includes('Chess')); await w.page.click('[aria-label^="Sunday, December 27"]'); await w.page.click('text=Jo asks to have Mia'); await w.page.click('text=Yes, that works'); await w.page.click('text=Good'); await w.page.waitForFunction(() => document.querySelector('.keys')?.innerText.includes('13 nights'));
+    await w.page.click('text=Start over'); await w.page.waitForFunction(() => document.querySelector('h1').textContent === 'Try Family'); await w.page.click('text=Look around'); await w.page.click('nav >> text=Calendar'); await w.page.waitForFunction(() => document.querySelector('.keys')?.innerText.includes('14 nights')); ok(!(await text(w, 'main')).includes('Chess'), 'everything is as it was');
+    await w.visit('?family=one&today=free&plans=gone#/today'); same(await text(w, 'h1'), 'Mia is at Sam’s', 'special addresses do nothing here'); await w.visit('#/sign-in'); ok(!/sign in|password/i.test(await text(w, 'body')));
+    same(await w.page.evaluate(async () => [localStorage.length, sessionStorage.length, document.cookie, (await caches.keys()).length, (await navigator.serviceWorker.getRegistrations()).length, (await indexedDB.databases()).length, document.querySelectorAll('input[type=password], link[rel=manifest], iframe, form[action]').length, [...document.querySelectorAll('a')].filter((a) => a.origin !== location.origin).length]), [0, 0, '', 0, 0, 0, 0, 0]);
+    same(await w.page.evaluate(() => fetch('./index.html').then(() => 'open', () => 'closed')), 'closed', 'the page itself forbids every request'); same(w.problems.filter((p) => !/Content Security Policy|Failed to fetch/.test(p)), []);
+    // Another visitor never sees what the first one did.
+    const other = await window_({ base: DEMO }); await other.visit('#/calendar'); ok(!(await text(other, 'main')).includes('Chess')); await other.context.close(); await w.context.close(); }
 
   // It can be installed, opens without a connection, and updates as a whole.
   { const context = await browser.newContext({ viewport: { width: 390, height: 844 } }); const page = await context.newPage();
