@@ -16,7 +16,10 @@ CREATE TABLE family.lineage(
  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
  epoch bigint NOT NULL CHECK(epoch BETWEEN 1 AND 9007199254740991),
  system_identifier bigint NOT NULL,database_oid oid NOT NULL,timeline text NOT NULL,
- started_at timestamptz NOT NULL
+ started_at timestamptz NOT NULL,
+ -- Time of the last heartbeat or epoch start. Older than the witness outside
+ -- this database means that the database was set back in place.
+ beat_at timestamptz NOT NULL
 );
 ALTER TABLE family.lineage ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON family.lineage FROM PUBLIC;
@@ -27,7 +30,7 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
  SELECT c.system_identifier,(SELECT d.oid FROM pg_database d WHERE d.datname=current_database()),
  left(pg_walfile_name(pg_current_wal_lsn()),8) FROM pg_control_system() c;
 $$;
-INSERT INTO family.lineage SELECT true,1,l.system_identifier,l.database_oid,l.timeline,clock_timestamp() FROM family.server_lineage() l;
+INSERT INTO family.lineage SELECT true,1,l.system_identifier,l.database_oid,l.timeline,t,t FROM family.server_lineage() l,clock_timestamp() t;
 CREATE FUNCTION family.current_epoch() RETURNS bigint LANGUAGE sql STABLE SET search_path=pg_catalog,family AS $$
  SELECT epoch FROM family.lineage;
 $$;
@@ -956,7 +959,7 @@ BEGIN
  UPDATE family.parenting_plans SET authority_version=authority_version+1;
  UPDATE family.households SET observed_at=t;
  UPDATE family.lineage l SET epoch=greatest(l.epoch,floor_epoch)+1,system_identifier=s.system_identifier,
- database_oid=s.database_oid,timeline=s.timeline,started_at=t FROM family.server_lineage() s RETURNING l.epoch INTO next_epoch;
+ database_oid=s.database_oid,timeline=s.timeline,started_at=t,beat_at=t FROM family.server_lineage() s RETURNING l.epoch INTO next_epoch;
  RETURN next_epoch;
 END;
 $$;
@@ -987,5 +990,32 @@ BEGIN
  RETURN true;
 END;
 $$;
-REVOKE ALL ON FUNCTION family.begin_epoch(bigint,timestamptz),family.confirm_grants(uuid,name),family.observe_clock() FROM PUBLIC;
+-- The same heartbeat, compared with what the witness store outside this database
+-- remembers: the highest epoch and the time of the last beat, in microseconds
+-- since 1970. Every household is covered, records included. A database that lost
+-- a remembered beat was set back in place. Nothing is changed unless it is sound.
+CREATE FUNCTION family.heartbeat(witness_epoch bigint,witness_micros bigint,OUT verdict text,OUT beat_epoch bigint,OUT beat_micros bigint)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,family AS $$
+DECLARE l family.lineage; seen timestamptz; t timestamptz;
+BEGIN
+ IF current_setting('transaction_isolation')<>'read committed' THEN RAISE EXCEPTION 'read committed required' USING ERRCODE='25000'; END IF;
+ IF witness_epoch IS NULL OR witness_epoch<1 OR witness_micros IS NULL OR witness_micros NOT BETWEEN 0 AND 9007199254740991 THEN
+  RAISE EXCEPTION 'witness required' USING ERRCODE='22023';
+ END IF;
+ seen:=timestamptz 'epoch'+witness_micros*interval '1 microsecond';
+ PERFORM 1 FROM family.households ORDER BY id FOR UPDATE;
+ SELECT * INTO STRICT l FROM family.lineage FOR UPDATE;
+ IF NOT family.lineage_current() THEN verdict:='lineage'; RETURN; END IF;
+ IF l.epoch<witness_epoch OR l.beat_at<seen THEN verdict:='rolled_back'; RETURN; END IF;
+ IF clock_timestamp()<l.beat_at OR NOT family.observe_clock() THEN verdict:='clock'; RETURN; END IF;
+ t:=clock_timestamp();
+ UPDATE family.lineage SET beat_at=t WHERE beat_at<=t;
+ IF NOT FOUND THEN verdict:='clock'; RETURN; END IF;
+ verdict:='sound'; beat_epoch:=l.epoch; beat_micros:=(extract(epoch FROM t)*1000000)::bigint;
+END;
+$$;
+REVOKE ALL ON FUNCTION family.begin_epoch(bigint,timestamptz),family.confirm_grants(uuid,name),family.observe_clock(),family.heartbeat(bigint,bigint) FROM PUBLIC;
+-- The heartbeat login can do nothing else: no table, no other function.
+GRANT USAGE ON SCHEMA family TO family_fixture_clock;
+GRANT EXECUTE ON FUNCTION family.heartbeat(bigint,bigint) TO family_fixture_clock;
 COMMIT;

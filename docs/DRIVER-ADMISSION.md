@@ -9,10 +9,10 @@
 | What | `postgres` 0.19.15 without default features, exactly pinned, only in [adapters/postgres](../adapters/postgres/README.md). The core still has no third-party packages |
 | Same packages as reviewed | The adapter's lock holds the same 83 third-party packages, versions and checksums as [the candidate lock](qualification/postgres-0.19.15-candidate.lock) |
 | Known vulnerabilities | RustSec database at commit `bc59f0e1a3b483937cc168f612e1fee83e0216ec`: 1,674 entries, 36 for these packages, none open. The same check reports known entries when older versions are put in |
-| Compiler | Rust 1.99.1, and 1.88 as the oldest supported. The core keeps 1.85 |
+| Compiler | Rust 1.99.1, and 1.88 as the oldest supported; 1.89 since 2027-01-02, for the lock of the witness store. The core keeps 1.85 |
 | Tested live | PostgreSQL 18.7 in a throwaway container without a network, SCRAM-SHA-256 through a local socket, bound parameters, deadlines, lost answers, and two parents deciding at once |
 
-**Still blocking production:** source and license review of every indirect package, real accounts from GoreeCloud Identity, connections across machines with TLS, reuse of connections, the storage operations outside parenting plans, a durable witness, and an independent review.
+**Still blocking production:** source and license review of every indirect package, real accounts from GoreeCloud Identity, connections across machines with TLS, reuse of connections, the storage operations outside parenting plans, a witness for records, and an independent review.
 
 ## Checkpoint — 2026-12-08
 

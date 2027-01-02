@@ -10,6 +10,7 @@ Connects the parenting storage boundary of the core to a live PostgreSQL 18. **D
 - **PostgreSQL 18 only**, and never a standby.
 - **A deadline for everything.** The caller sets it, with 30 seconds as the limit. The database gives up slightly earlier than the caller, so that a timeout is normally a clear answer.
 - **No retries.** A change counts as done only after its commit. If the answer is lost, the core reports the outcome as unknown, and it can be looked up with a receipt.
+- **Remembers outside the database.** The witness store and the heartbeat notice when the database was set back to an older disk state, and then close. See [authority epochs](../../docs/AUTHORITY-EPOCHS.md).
 - **Bound parameters only.** The database splits its own answers into short typed columns, with at most 366 days.
 
 ## What it does not do
@@ -23,10 +24,10 @@ Connects the parenting storage boundary of the core to a live PostgreSQL 18. **D
 
 ## Checks
 
-Rust 1.88 or later; hosted checks use 1.99.1. The adapter has a lock file of its own, so that the core stays free of third-party packages.
+Rust 1.89 or later, for the file lock; hosted checks use 1.99.1. The adapter has a lock file of its own, so that the core stays free of third-party packages.
 
     cargo fetch --locked
     cargo test --locked --offline
     FAMILY_POSTGRES_IMAGE=sha256:<verified-local-image-id> bash test.sh
 
-`test.sh` starts a throwaway database without a network, with random passwords, and removes it afterwards. See [driver admission](../../docs/DRIVER-ADMISSION.md).
+`test.sh` starts a throwaway database without a network, with random passwords, and removes it afterwards. On request of a test it copies that server, stops the copy, sets its disk back or restores a dump into it. See [driver admission](../../docs/DRIVER-ADMISSION.md).

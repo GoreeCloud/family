@@ -5,6 +5,9 @@
 //! one short piece of work. It reaches the server through a local socket only,
 //! never retries, and reports a change as done only after its commit. Not a
 //! pool, not account management and not approved for real family data.
+pub mod heartbeat;
+pub mod witness_store;
+
 use goreecloud_family_core::parenting_plan::{PlanRevision, PlanScope, ProposalRef, Resolution};
 use goreecloud_family_core::parenting_schedule::{CareSlot, CivilDay, ScheduleException};
 use goreecloud_family_core::parenting_storage::{
