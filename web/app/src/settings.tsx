@@ -3,7 +3,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import { type Draft } from './demo.ts';
 import { Choice, NextIcon, SearchIcon } from './icons.tsx';
-import { Facts, Heading, NewDot, to, toSetup, Top, type Fact, type Shared, type View } from './parts.tsx';
+import { Facts, Heading, NewDot, Note, to, toSetup, Top, type Fact, type Shared, type View } from './parts.tsx';
 import { hasNew } from './ideas.ts';
 import { Person } from './scene.tsx';
 
@@ -37,7 +37,7 @@ export function Settings({ s }: { s: Shared }) {
   return (
     <main className="settings column">
       <Top title="Settings" back={to('today')} />
-      <Search label="Search settings" value={text} change={setText} />
+      <Search label="Search settings" value={text} change={setText} /><Note s={s} />
       {text.trim() ? (found.length ? <Facts items={found} /> : <p className="quiet none" role="status">Nothing found</p>)
         : <><Me s={s} />{all.map((g) => <section key={g.name}><h2>{g.name}</h2><Facts items={g.items} /></section>)}</>}
     </main>
@@ -51,7 +51,7 @@ export function Pane({ s, view, title, children }: { s: Shared; view: View; titl
   const me: Item = { label: 'Profile', find: 'name photo email username', view: 'profile', href: to('profile') };
   return (
     <main className="settings two-pane">
-      <div className="menu"><Heading>Settings</Heading><Search label="Search settings" value={text} change={setText} />
+      <div className="menu"><Heading>Settings</Heading><Search label="Search settings" value={text} change={setText} /><Note s={s} />
         {matches(me, text) && <ul>{link(me)}</ul>}
         {groups(s).map((g) => { const found = g.items.filter((i) => matches(i, text)); return found.length > 0 && <section key={g.name}><p>{g.name}</p><ul>{found.map(link)}</ul></section>; })}
       </div>
@@ -110,7 +110,7 @@ export function Support({ s }: { s: Shared }) {
   const items = [later('Help and questions', 'how'), { label: 'Show the tips again', find: 'explain tour start', press: s.showTips }, later('Report a bug', 'broken wrong error', 'You see everything before it is sent'), later('Suggest something', 'idea wish'), later('Report a security problem', 'vulnerability', 'Goes to us privately')].filter((i) => matches(i, text));
   return (
     <Pane s={s} view="support" title="Support">
-      <Search label="Search help" value={text} change={setText} />
+      <Search label="Search help" value={text} change={setText} />{!s.wide && <Note s={s} />}
       {two && !text.trim() && <div className="notice"><p className="big">Is a night on the wrong side?</p><p>See who asked for it, and what was answered.</p><a className="button" href={to('requests')}>Look it up</a></div>}
       {items.length ? <Facts items={items} /> : <p className="quiet none" role="status">Nothing found</p>}
     </Pane>

@@ -3,14 +3,18 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { AddEvent, Agreed, askEffect, AskNights, Requests } from './adding.tsx';
 import { Emergency, Health, Papers, School, Sizes } from './child.tsx';
 import { called, DemoAnswers, DRAFT, entriesOn, familyFrom, ONE_HOME, planFrom, she, TODAY, TODOS, TWO_HOMES, type Added, type Draft, type Entry, type Family, type Todo } from './demo.ts';
-import { AddIcon, BackIcon, CalendarIcon, CheckCircle, ChildIcon, NextIcon, NoCloudIcon, RequestsIcon, SettingsIcon, TodayIcon, TodoIcon } from './icons.tsx';
+import { AddIcon, BackIcon, CalendarIcon, CheckCircle, ChildIcon, DoneIcon, NextIcon, NoCloudIcon, RequestsIcon, SettingsIcon, TodayIcon, TodoIcon } from './icons.tsx';
 import { Arrows, go, Heading, HomeKey, MonthGrid, NewDot, Night, readPlace, Rows, rowsOf, to, useMedia, useOffline, type Shared, type View } from './parts.tsx';
 import { endsWith, homeOn, monthCells, monthOf, nextMove, nights, withException, type Day, type Exception, type Month, type Slot } from './plan.ts';
-import { ChildWindow, HouseKey, LostScene, OneHomeScene, RequestScene, SignInScene, TodayScene, WideScene } from './scene.tsx';
+import { ChildWindow, HouseKey, LostScene, OneHomeScene, RequestScene, TodayScene, WideScene } from './scene.tsx';
 import { EXAMPLES, hasNew, IDEAS, look, startLabs } from './ideas.ts';
 import { LabsPage } from './labs.tsx';
 import { Ai, Privacy, Profile, Settings, Support } from './settings.tsx';
+import { SelectionMenu } from './selection.tsx';
 import { Setup } from './setup.tsx';
+import { useArrival } from './arrival.ts';
+import type { Edition } from './edition.ts';
+import { DayBars, NoAnswer, Bar, WaitingMonth, WaitingToday } from './waiting-pages.tsx';
 import { TipBubble, tipsFor } from './tips.tsx';
 import { clock, dayNumber, leftToday, list, longDay, lower, monthName, nearDay, nightsText, of, shortWeekday, weekdayName } from './words.ts';
 
@@ -18,6 +22,7 @@ const IN_SETTINGS: readonly View[] = ['settings', 'profile', 'privacy', 'ai', 'l
 function Nav({ s }: { s: Shared }) {
   const { family, wide, place, agreement } = s;
   const pending = agreement.request.state === 'pending' && family.homes === 2;
+  const isNew = pending && !s.loading && !s.silent;
   const items: [View, string, ReactNode][] = [['today', 'Today', <TodayIcon />], ['calendar', 'Calendar', <CalendarIcon />], ['child', family.child.name, <ChildIcon />], ['to-do', 'To do', <TodoIcon />]];
   const within: Partial<Record<View, View>> = { health: 'child', school: 'child', sizes: 'child', papers: 'child', requests: 'calendar' };
   const at = within[place.view] ?? place.view;
@@ -30,7 +35,7 @@ function Nav({ s }: { s: Shared }) {
       <nav className="side glass" aria-label="Main">
         <img src="./icons/app-icon.svg" alt="" width="48" height="48" />
         {items.map(link)}
-        {(pending || s.asked || place.view === 'requests') && family.homes === 2 && <a href={to('requests')} aria-current={place.view === 'requests' ? 'page' : undefined}><RequestsIcon /><span>Requests</span>{pending && <b className="dot"><span className="sr">, one new</span></b>}</a>}
+        {(pending || s.asked || place.view === 'requests') && family.homes === 2 && <a href={to('requests')} aria-current={place.view === 'requests' ? 'page' : undefined}><RequestsIcon /><span>Requests</span>{isNew && <b className="dot"><span className="sr">, one new</span></b>}</a>}
         <a className="round end" href={to('settings')} aria-label={`Settings and profile${hasNew(s.labs) ? ', something new' : ''}`} aria-current={IN_SETTINGS.includes(place.view) ? 'page' : undefined}><SettingsIcon />{hasNew(s.labs) && <NewDot />}</a>
       </nav>
     );
@@ -70,9 +75,13 @@ function headline(s: Shared): { title: string; below: string; label: string; hom
 let eveningCame = false;
 function Today({ s }: { s: Shared }) {
   const { family, agreement, dark, wide, tablet, offline } = s;
-  const [dusk, setDusk] = useState(() => dark && !eveningCame && family.homes === 2);
+  // After a wait, the light only comes on where the child is.
+  const [soon] = useState(s.fresh);
+  const [dusk, setDusk] = useState(() => dark && !eveningCame && family.homes === 2 && !soon);
   useEffect(() => { if (dark) eveningCame = true; }, [dark]);
   const wakes = dusk && dark;
+  const lights = wakes || soon;
+  const stage = soon ? 'stage soon' : 'stage';
   const h = headline(s);
   const from = dark ? '17:30' : '08:10';
   const now = s.entries(TODAY).filter((e) => e.time >= from).slice(0, 3);
@@ -83,7 +92,7 @@ function Today({ s }: { s: Shared }) {
   const title = free ? `A free ${dark ? 'evening' : 'day'}` : h.title;
   const below = !free ? h.below : family.homes === 1 ? h.title : `${h.title}${move ? ` until ${nearDay(move, TODAY)}` : ''}`;
   const words = <div className={wakes ? 'over dusk-words' : 'over'}><p>{weekdayName(TODAY)} {dark ? 'evening' : 'morning'}</p><Heading>{title}</Heading><p>{below}</p></div>;
-  const wideScene = <WideScene dark={dark} label={h.label} at={at} centered={tablet} home={family.homes === 1 ? h.home : undefined} wakes={wakes} />;
+  const wideScene = <WideScene dark={dark} label={h.label} at={at} centered={tablet} home={family.homes === 1 ? h.home : undefined} wakes={lights} />;
   const day = (scene: ReactNode) => wakes && <div className="daylight">{scene}</div>;
   // The child at the window is the last thing to come. Then the light layer goes.
   const end = (e: { animationName: string }) => { if (e.animationName === 'peek') setDusk(false); };
@@ -101,7 +110,7 @@ function Today({ s }: { s: Shared }) {
     const asked = family.homes === 2 && request.state === 'pending' && request.first === tomorrow;
     return (
       <main className="split">
-        <div className="stage" onAnimationEnd={end}>{wideScene}{day(<WideScene dark={false} label="" at={at} still />)}{words}</div>
+        <div className={stage} onAnimationEnd={end}>{wideScene}{day(<WideScene dark={false} label="" at={at} still />)}{words}</div>
         <div className="sheet">
           <div className="sheet-head"><Heading level="h2">{dark ? 'Tonight' : 'Today'}</Heading><a className="pill" href={to('add')}><AddIcon size={20} weight={2.8} />Add</a></div>
           {band}{free ? nothing(false) : <Rows entries={rowsOf(now)} />}{safe}
@@ -112,10 +121,10 @@ function Today({ s }: { s: Shared }) {
     );
   }
   const below_ = <>{band}{free ? nothing(true) : <Rows entries={rowsOf(now)} />}{safe}</>;
-  if (tablet) return <main><div className="stage band" onAnimationEnd={end}>{wideScene}{day(<WideScene dark={false} label="" at={at} centered still />)}{words}{settings}</div><div className="column">{below_}</div></main>;
+  if (tablet) return <main><div className={`${stage} band`} onAnimationEnd={end}>{wideScene}{day(<WideScene dark={false} label="" at={at} centered still />)}{words}{settings}</div><div className="column">{below_}</div></main>;
   return (
     <main className={offline !== null ? 'today cut' : 'today'}>
-      <div className="stage" onAnimationEnd={end}>{family.homes === 1 ? <OneHomeScene dark={dark} label={h.label} home={h.home} /> : <TodayScene dark={dark} label={h.label} at={at} wakes={wakes} />}{day(<TodayScene dark={false} label="" at={at} still />)}</div>
+      <div className={stage} onAnimationEnd={end}>{family.homes === 1 ? <OneHomeScene dark={dark} label={h.label} home={h.home} /> : <TodayScene dark={dark} label={h.label} at={at} wakes={lights} />}{day(<TodayScene dark={false} label="" at={at} still />)}</div>
       {words}
       {settings}
       <div className="under">{below_}</div>
@@ -152,12 +161,12 @@ function Choices({ s }: { s: Shared }) {
 function Calendar({ s }: { s: Shared }) {
   const { family, agreement, wide, tablet, place } = s;
   const { request, plan } = agreement;
-  const pending = family.homes === 2 && request.state === 'pending';
+  const pending = family.homes === 2 && request.state === 'pending' && !s.loading;
   const chosen = place.day ?? (pending ? request.first : TODAY);
   const [month, setMonth] = useState<Month>(() => monthOf(place.day === null && pending ? TODAY : chosen));
   const choose = useCallback((d: Day) => { setMonth(monthOf(d)); history.replaceState(null, '', to('calendar', d)); window.dispatchEvent(new HashChangeEvent('hashchange')); }, []);
   const cells = useMemo(() => monthCells(plan, month), [plan, month]);
-  const count = (slot: Slot) => { const n = nights(cells, slot); return n === 1 ? '1 night' : `${n} nights`; };
+  const count = (slot: Slot): ReactNode => { if (s.loading) return <Bar w={64} h={11} top={6} />; const n = nights(cells, slot); return n === 1 ? '1 night' : `${n} nights`; };
   const covered = pending && chosen >= request.first && chosen <= request.last;
   const entries = rowsOf(s.entries(chosen));
   const mine = s.asked && chosen >= s.asked.first && chosen <= s.asked.last ? [{ key: 'mine', label: 'Asked', title: `You asked to have ${family.child.name} that night`, note: 'Take it back any time', href: to('ask') }] : [];
@@ -166,22 +175,22 @@ function Calendar({ s }: { s: Shared }) {
   const arrows = <Arrows month={month} show={setMonth} />;
   const keysRow = family.homes === 2 && <div className="keys"><HomeKey s={s} slot="A" note={count('A')} size={wide ? 44 : 36} /><HomeKey s={s} slot="B" note={count('B')} size={wide ? 44 : 36} /></div>;
   const heading = <Heading>{monthName(middle)}{month.year !== monthOf(TODAY).year && <small> {month.year}</small>}</Heading>;
-  const grid = <MonthGrid s={s} month={month} chosen={chosen} choose={choose} />;
+  const grid = s.loading ? <WaitingMonth s={s} month={month} /> : <MonthGrid s={s} month={month} chosen={chosen} choose={choose} />;
   const none = <p className="quiet none">Nothing planned</p>;
   const ask = covered && <section className="ask"><h3>{askTitle(s)}</h3><RequestDays s={s} /><RequestText s={s} /><Choices s={s} /></section>;
   if (wide) {
     return (
-      <main className="calendar-wide">
+      <main className="calendar-wide" aria-busy={s.loading}>
         <div className="month-side"><div className="month-head">{heading}<div className="month-tools">{keysRow}{arrows}</div></div>{grid}</div>
-        <aside aria-label={longDay(chosen)}><Heading level="h2">{title}</Heading>{entries.length + mine.length ? <Rows entries={[...entries, ...mine]} /> : none}{ask}</aside>
+        <aside aria-label={longDay(chosen)}>{s.loading ? <DayBars /> : <><Heading level="h2">{title}</Heading>{entries.length + mine.length ? <Rows entries={[...entries, ...mine]} /> : none}{ask}</>}</aside>
       </main>
     );
   }
   const asked = [...mine, ...(covered && !tablet ? [{ key: 'asked', label: 'Asked', title: `${family.names[request.proposer]} asks to have ${family.child.name} that night`, note: 'You haven’t answered yet', href: to('request') }] : [])];
   return (
-    <main className="calendar column">
+    <main className="calendar column" aria-busy={s.loading}>
       <div className="month-head">{heading}{arrows}</div>{keysRow}{grid}
-      <Heading level="h2">{title}</Heading>{entries.length + asked.length ? <Rows entries={[...entries, ...asked]} /> : none}{tablet && ask}
+      {s.loading ? <DayBars /> : <><Heading level="h2">{title}</Heading>{entries.length + asked.length ? <Rows entries={[...entries, ...asked]} /> : none}{tablet && ask}</>}
     </main>
   );
 }
@@ -249,41 +258,27 @@ function TodoPage({ s }: { s: Shared }) {
     </main>
   );
 }
-function SignIn({ s }: { s: Shared }) {
-  const label = 'Two houses on a hill, joined by a path. A child is in the window of the first.';
-  const text = (
-    <div className="sign">
-      <div className="brand"><img src="./icons/app-icon.svg" alt="" width="68" height="68" /><Heading>Family</Heading></div>
-      <p className="lead">See who is where today, and what comes next. Only for your family.</p>
-      <a className="button" href="#/setup/1">Sign in with GoreeCloud</a>
-      <p className="quiet">No account yet? The person who runs your family’s server makes one for you.</p>
-      <p className="quiet">This version only shows a made-up family. It signs nobody in and saves nothing.</p>
-    </div>
-  );
-  if (s.tablet) return <main><div className="stage band"><WideScene dark={s.dark} label={label} moon centered /></div><div className="column">{text}</div></main>;
-  return s.wide
-    ? <main className="split sign-wide"><div className="stage"><WideScene dark={s.dark} label={label} moon /></div><div className="sheet">{text}</div></main>
-    : <main className="full sign-in"><SignInScene dark={s.dark} label={label} />{text}</main>;
-}
-
 const TITLES: Record<View, string> = {
   'sign-in': 'Sign in', today: 'Today', calendar: 'Calendar', child: 'Child', 'to-do': 'To do', request: 'Request', lost: 'Answer', add: 'Add an event', ask: 'Ask for nights', requests: 'Requests', agreed: 'Agreed',
   emergency: 'Emergency card', health: 'Health', school: 'School', sizes: 'Sizes', papers: 'Papers', settings: 'Settings', profile: 'Profile', privacy: 'Privacy', ai: 'AI', labs: 'GoreeCloud Labs', support: 'Support', setup: 'Setup',
 };
+/** The first page comes from the edition. */
 const PAGES = {
-  'sign-in': SignIn, today: Today, calendar: Calendar, child: Child, 'to-do': TodoPage, request: RequestPage, lost: Lost, add: AddEvent, ask: AskNights, requests: Requests, agreed: Agreed,
+  today: Today, calendar: Calendar, child: Child, 'to-do': TodoPage, request: RequestPage, lost: Lost, add: AddEvent, ask: AskNights, requests: Requests, agreed: Agreed,
   emergency: Emergency, health: Health, school: School, sizes: Sizes, papers: Papers, settings: Settings, profile: Profile, privacy: Privacy, ai: Ai, labs: LabsPage, support: Support, setup: Setup,
 };
 /** These fill the window. The second list does so on a phone only. */
 const ALONE: readonly View[] = ['sign-in', 'request', 'lost', 'agreed', 'emergency', 'setup'];
 const ALONE_SMALL: readonly View[] = ['add', 'ask', 'requests', ...IN_SETTINGS];
+/** These need no plans. The emergency card never waits for anything. */
+const WITHOUT_PLANS: readonly View[] = ['sign-in', 'setup', 'emergency', ...IN_SETTINGS];
 /** To see the drawn request that waits for Jo: `?asked=yes`. */
 const ASKED: Exception = { first: Date.UTC(2027, 0, 15) / 86_400_000, last: Date.UTC(2027, 0, 16) / 86_400_000, slot: 'A' };
 /** To see a request end, because a yes to the other one is for the same night: `?asked=same`. */
 const SAME: Exception = { first: TODAY + 1, last: TODAY + 2, slot: 'A' };
 
-export function App() {
-  const options = useMemo(() => new URLSearchParams(location.search), []);
+export function App({ edition }: { edition: Edition }) {
+  const { options } = edition;
   const [family, setFamily] = useState<Family>(() => ({ ...(options.get('family') === 'one' ? ONE_HOME : TWO_HOMES), ...(options.get('today') === 'free' ? { free: true } : {}) }));
   const [answers] = useState(() => new DemoAnswers(family.you, options.get('answer') === 'lost'));
   const [agreement, setAgreement] = useState(() => answers.current());
@@ -296,10 +291,15 @@ export function App() {
   const [saved, setSaved] = useState<Draft>(draft);
   const [labs, setLabs] = useState(() => startLabs(options.get('labs') === 'ideas' ? EXAMPLES : IDEAS));
   const [tip, setTip] = useState<number | null>(null);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState({ text: '', done: false });
+  const say = useCallback((text: string, done = false) => setMessage({ text, done }), []);
   const [waiting, setWaiting] = useState(false);
   const [sent, setSent] = useState('answer');
   const offline = useOffline();
+  // Without a connection, what is kept on this device is shown, and the page says how old it is.
+  const arrival = useArrival(edition.plans, offline !== null);
+  const loading = arrival.now.is === 'waiting' && offline === null;
+  const silent = arrival.now.is === 'silent' && offline === null ? arrival.now : null;
   const dark = useMedia('(prefers-color-scheme: dark)');
   const wide = useMedia('(min-width: 68.75em)');
   const tablet = useMedia('(min-width: 37.5em)') && !wide;
@@ -311,16 +311,16 @@ export function App() {
   useEffect(() => { const read = () => setPlace(readPlace()); addEventListener('hashchange', read); return () => removeEventListener('hashchange', read); }, []);
   const spot = place.view === 'setup' ? `setup ${place.step}` : place.view;
   useEffect(() => {
-    document.title = place.view === 'sign-in' ? 'Family' : `${place.view === 'child' ? family.child.name : TITLES[place.view]} – Family`;
+    document.title = place.view === 'sign-in' ? edition.title : `${place.view === 'child' ? family.child.name : TITLES[place.view]} – ${edition.name}`;
     if (shown.current !== null && shown.current !== spot) { scrollTo(0, 0); frame.current?.querySelector('h1')?.focus({ preventScroll: true }); }
     shown.current = spot;
-  }, [place.view, spot, family]);
-  useEffect(() => { if (!message) return; const t = setTimeout(() => setMessage(''), 5000); return () => clearTimeout(t); }, [message]);
+  }, [place.view, spot, family, edition]);
+  useEffect(() => { if (!message.text) return; const t = setTimeout(() => say(''), 5000); return () => clearTimeout(t); }, [message, say]);
   useEffect(() => {
     if (offline !== null || !unsent) return;
     setAdded((all) => all.map((e) => ({ ...e, unsent: false })));
-    setMessage('Connected again. Your change went out');
-  }, [offline, unsent]);
+    say('Connected again. Your change went out');
+  }, [offline, unsent, say]);
 
   // Signing in starts the first steps. Settings opens single pages, and forgets what was not saved.
   const starts = place.view === 'sign-in';
@@ -334,14 +334,14 @@ export function App() {
     setAgreement(now);
     const { request } = now;
     if (outcome === 'done' && request.state === 'accepted') {
-      if (asked && endsWith(asked, request)) { setAsked(null); setEnded(asked); setMessage(`Your request for ${nightsText(asked.first, asked.last).replace(/^(on|from) /, '')} ended, because ${of(family.child.name)} nights changed`); }
+      if (asked && endsWith(asked, request)) { setAsked(null); setEnded(asked); say(`Your request for ${nightsText(asked.first, asked.last).replace(/^(on|from) /, '')} ended, because ${of(family.child.name)} nights changed`); }
       go('agreed'); return;
     }
-    setMessage(outcome === 'refused' ? 'This can’t be answered any more' : `Nothing changes. ${family.names[request.proposer]} can see your answer`);
+    say(outcome === 'refused' ? 'This can’t be answered any more' : `Nothing changes. ${family.names[request.proposer]} can see your answer`);
     go('calendar', request.first);
   };
   const run = async (work: () => Promise<'done' | 'refused' | 'unsure'>) => {
-    if (offline !== null) { setMessage('Answering needs a connection'); return; }
+    if (offline !== null) { say('Answering needs a connection'); return; }
     setWaiting(true);
     try { settle(await work()); } catch { settle('unsure'); } finally { setWaiting(false); }
   };
@@ -354,31 +354,37 @@ export function App() {
       setFamily({ ...familyFrom(all), fresh: true });
     } else setFamily({ ...familyFrom(all), ...(family.fresh ? { fresh: true } : {}), ...(family.free ? { free: true } : {}) });
     if (draft.first) setTip(0);
-    setMessage(how === 'send' ? `${all.other} said yes. Made-up people are quick` : how === 'later' ? `Not sent. These nights are your idea until ${all.other} says yes` : draft.first ? '' : 'Saved');
+    say(how === 'send' ? `${all.other} said yes. Made-up people are quick` : how === 'later' ? `Not sent. These nights are your idea until ${all.other} says yes` : draft.first ? '' : 'Saved');
     go(draft.first ? 'today' : 'settings');
   };
   const s: Shared = {
-    family, agreement, dark, wide, tablet, place, todos, waiting, sent, offline, unsent, asked, ended, draft, finish, say: setMessage, labs, setLabs,
+    family, agreement, dark, wide, tablet, place, todos, waiting, sent, offline, unsent, asked, ended, draft, finish, say, loading, fresh: arrival.fresh, silent, tryNow: arrival.tryNow, note: edition.note, labs, setLabs,
     entries: (d: Day): Entry[] => entriesOn(family, d, added), add: (e) => setAdded((all) => [...all, e]),
     ask: setAsked, takeBack: () => setAsked(null), change: (d) => setDraft((now) => ({ ...now, ...d })),
     toggle: (id) => setDone((all) => ({ ...all, [id]: !(all[id] ?? TODOS.find((t) => t.id === id)?.done) })),
     decide: (d) => { setSent(d === 'accept' ? 'yes' : 'no'); return run(() => answers.answer(d)); }, lookAgain: () => run(() => answers.look()),
-    showTips: () => { setTip(0); setMessage(''); go('today'); },
+    showTips: () => { setTip(0); say(''); go('today'); },
   };
   const two = family.homes === 2;
   const pending = agreement.request.state === 'pending' && two;
   // With enough room, and once it is answered, a request is part of the calendar.
   const view: View = (place.view === 'request' && (!pending || wide || tablet)) || (place.view === 'agreed' && agreement.request.state !== 'accepted') || (!two && ['ask', 'requests', 'agreed', 'lost'].includes(place.view)) ? 'calendar' : place.view;
-  const Page = PAGES[view];
-  const bare = ALONE.includes(view) || (!wide && ALONE_SMALL.includes(view));
+  const needs = !WITHOUT_PLANS.includes(view);
+  const nobody = silent !== null && needs;
+  // The calendar waits in its own way, and something can be added at any time. Every other page waits with the houses.
+  const waits = loading && needs && view !== 'calendar' && view !== 'add';
+  const Page = nobody ? NoAnswer : waits ? WaitingToday : view === 'sign-in' ? edition.Start : PAGES[view];
+  const bare = nobody ? !wide : waits ? false : ALONE.includes(view) || (!wide && ALONE_SMALL.includes(view));
   const now = tip === null ? undefined : tipsFor(s)[tip];
-  return (
+  return (<>
+    {view !== 'sign-in' && edition.strip}
     <div ref={frame} className={`app ${dark ? 'dark' : 'light'} ${wide && !bare ? 'with-side' : ''} ${bare ? '' : 'with-nav'} at-${view}`}>
       {!bare && <a className="skip" href="#content" onClick={(e) => { e.preventDefault(); frame.current?.querySelector('h1')?.focus(); }}>Skip to content</a>}
       <Page s={s} />
-      {now && tip !== null && now.view === view && <TipBubble key={tip} s={s} tip={now} at={tip} frame={frame} stop={() => setTip(null)} next={() => { const then = tipsFor(s)[tip + 1]; setTip(tip + 1); setMessage(''); if (then) go(then.view); }} />}
+      {now && tip !== null && now.view === view && !waits && !nobody && !loading && <TipBubble key={tip} s={s} tip={now} at={tip} frame={frame} stop={() => setTip(null)} next={() => { const then = tipsFor(s)[tip + 1]; setTip(tip + 1); say(''); if (then) go(then.view); }} />}
       {!bare && <Nav s={s} />}
-      <p className={message ? 'message shown' : 'message'} role="status">{message}</p>
+      <SelectionMenu frame={frame} say={say} />
+      <p className={`message${message.text ? ' shown' : ''}${message.done ? ' done' : ''}`} role="status">{message.done && <DoneIcon />}<span>{message.text}</span></p>
     </div>
-  );
+  </>);
 }

@@ -3,7 +3,7 @@
 import { useRef, type FormEvent } from 'react';
 import { NAME_LENGTH, type Draft } from './demo.ts';
 import { AddIcon } from './icons.tsx';
-import { Heading, nightClass, to, toSetup, type Shared } from './parts.tsx';
+import { Heading, nightClass, Note, to, toSetup, type Shared } from './parts.tsx';
 import { day, PATTERNS, type Slot } from './plan.ts';
 import { HomesPicture, HouseKey, LetterScene, Person } from './scene.tsx';
 import { dayNumber, longDay, of } from './words.ts';
@@ -49,7 +49,7 @@ function People({ s, total }: StepProps) {
         <Heading>Who is in your family?</Heading><p className="lead">Names are enough. Birthdays and photos can wait.</p>
         <ul className="names">{rows.map(([key, role]) => <li key={key}><Person dark={s.dark} size={62} child={key === 'child'} /><label><span>{role}</span><input value={draft[key]} maxLength={NAME_LENGTH} autoComplete="off" onChange={(e) => change({ [key]: e.target.value } as Partial<Draft>)} /></label></li>)}</ul>
         <button type="button" className="more" onClick={() => s.say('Adding more people comes next')}><AddIcon size={22} weight={2.8} />Someone else</button>
-        <div className="foot"><button type="submit" className="button">{!draft.first ? 'Save' : two ? 'Go on' : 'Start'}</button><Back s={s} step={1} /></div>
+        <div className="foot"><Note s={s} /><button type="submit" className="button">{!draft.first ? 'Save' : two ? 'Go on' : 'Start'}</button><Back s={s} step={1} /></div>
       </form>
     </main>
   );

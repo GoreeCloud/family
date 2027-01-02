@@ -109,7 +109,9 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run build
-      - name: Use the finished build in Chrome
+      - name: Build the public demo and look through its files
+        run: npm run build:demo
+      - name: Use the finished builds in Chrome
         run: npm run test:browser
         env:
           CHROME: /usr/bin/google-chrome

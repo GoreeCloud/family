@@ -10,7 +10,8 @@
     "check": "tsc --noEmit",
     "test": "node --test \"tests/*.test.*\"",
     "build": "vite build && node scripts/worker.mjs dist",
-    "test:browser": "node tests/browser.mjs dist"
+    "build:demo": "vite build --config vite.demo.config.js && node scripts/demo.mjs dist-demo",
+    "test:browser": "node tests/browser.mjs dist dist-demo"
   },
   "dependencies": {
     "react": "19.3.1",

@@ -2,7 +2,7 @@
 
 The approved **Two homes** screens as an installable web app, from the first steps to Settings. **Made-up data only.** It signs nobody in, sends nothing and saves nothing. It is not deployed and not for real family use.
 
-The founder approved two sets of drawings on December 26, 2026, and those of GoreeCloud Labs on January 2, 2027. Change a screen only after a new drawing is approved.
+The founder approved two sets of drawings on December 26, 2026, and those of GoreeCloud Labs, waiting, copying and the public demo on January 2, 2027. Change a screen only after a new drawing is approved.
 
 ## What works
 
@@ -10,6 +10,8 @@ The founder approved two sets of drawings on December 26, 2026, and those of Gor
 | --- | --- |
 | Sign in | The approved page. Its button starts the first steps with the made-up family. There is no sign-in yet |
 | First steps, tips | One home or two, names, how the nights go or painted by hand, and the other parent’s yes. Then four tips next to the real thing, which one tap ends and Support shows again |
+| Waiting, no answer | While the plans are on their way, both houses are dark and a small light goes from one to the other. In the calendar it goes from night to night. What is known is shown at once. After 15 seconds without an answer, the page says what was checked, when Family asks again by itself, and has a button |
+| Selected words | A menu of Family’s own: a bar next to the words on a touch screen, the right-click menu with a mouse or keyboard. Copy, Copy line and Select all everywhere, Cut and Paste only where words can be changed |
 | Today | Who is where, when that changes, and the next things today. With one home it shows one house. A day without plans and a lost connection have their own state |
 | Add an event | One sentence, of which every part can be changed. A new event without a connection waits and says so |
 | Ask for nights, Requests | One run of coming nights at the other home. It can be taken back, and asking changes nothing |
@@ -23,11 +25,36 @@ The founder approved two sets of drawings on December 26, 2026, and those of Gor
 
 The day rules in [src/plan.ts](src/plan.ts) are those of the Rust core: whole days, a repeating cycle, agreed exceptions that never overlap, and requests that change nothing until the other home accepts. They decide what is shown and are never a permission check.
 
-**Moving pictures:** the walk after a yes, and the evening that comes once for each start in dark colors. Each plays once and holds nothing up. Whoever asks their device for less motion sees only the end.
+**Moving pictures:** the walk after a yes, and the evening that comes once for each start in dark colors. Each plays once and holds nothing up. The light that looks who is home goes on until the plans are here. Whoever asks their device for less motion sees only the end.
 
 **Not drawn, so not built:** adding a to do or another person, Notifications, Look, About, the bug report, and several children. Their buttons say that this comes next. The tips except the calendar one, and the pages on tablets and most of them on a computer, follow the approved phone drawings.
 
 **Two requests at once:** each parent may have one open request, like in the Rust core. A yes to one ends the other only when both are for some of the same nights. Whoever sent it is told at once and finds it under Earlier.
+
+## Waiting
+
+[src/waiting.ts](src/waiting.ts) has the rules, and `Plans` is the place for a real service. Nobody waits in this version, because the made-up plans are part of the app.
+
+- What is here stays here. A later try that fails changes nothing on the page.
+- Family asks again after 20 seconds, then after twice as long each time, up to five minutes. An answer that comes late still counts.
+- “Your connection works” is only said when that was checked. Without a connection, the offline page is shown instead.
+- The emergency card, the settings and adding an event never wait. Every other page except the calendar waits with the picture of Today. Family with one home sees its own house with dark windows. Neither has a drawing of its own yet.
+
+## Copying
+
+- The keys and menus of the device keep working. Shift with a right click opens the menu of the browser. Times keep only the menu of the device.
+- The clipboard is read only when somebody presses “Paste”. Family keeps none of its own. Pasted text becomes one line of plain text that fits.
+- A cut or a paste can be undone with the usual keys. If the browser refuses, Family says so and changes nothing.
+- On a phone, the bar of the device may appear as well. A web page cannot turn that off.
+- The parts are Family’s own until the shared ones of GoreeCloud UI are released.
+
+## Public demo
+
+`npm run build:demo` writes it to `dist-demo`. **It is not published.** Its address and first publication need the founder’s approval.
+
+- It has an entry of its own, [demo/main.tsx](demo/main.tsx), so the sign-in page, the service worker and the special cases of the app are not in its files. [scripts/demo.mjs](scripts/demo.mjs) stops the build if an address, a sign-in, storage or a way to a server is in any of them.
+- Its page forbids every request. Nothing is stored, and closing it ends everything. “Start over” does the same.
+- Put it on a site of its own, never on a subdomain of a real app. The server should also send `X-Content-Type-Options: nosniff` and `Content-Security-Policy: frame-ancestors 'none'`, which a page cannot say about itself.
 
 ## Offline and updates
 
@@ -43,11 +70,12 @@ Node 24, or 22.18 and later. Nothing is installed with scripts.
     npm run check
     npm test
     npm run build
+    npm run build:demo
     npm run test:browser
 
-The browser test uses the finished build in Chrome: nine widths, light and dark, double text size, split words, touch sizes, adding, asking, both answers, a lost answer, the first steps, tips, settings, Labs, two requests at once, both moving pictures, the keyboard, installing, no connection, an update and a withdrawal. Set `CHROME` if the browser is somewhere else.
+The browser test uses both finished builds in Chrome: nine widths, light and dark, double text size, split words, touch sizes, adding, asking, both answers, a lost answer, the first steps, tips, settings, Labs, two requests at once, both moving pictures, the keyboard, waiting, no answer, copying by touch, mouse and keyboard, the demo, installing, no connection, an update and a withdrawal. Set `CHROME` if the browser is somewhere else.
 
-To see special cases, add one of these before the `#`: `?family=one` for a family with one home, `?answer=lost` to lose the first answer, `?asked=yes` for nights that wait for the other parent, `?asked=same` for a request that ends after a yes to the other one, `?labs=ideas` for the two examples of the Labs drawing, which change nothing, `?today=free` for a day without plans.
+To see special cases, add one of these before the `#`: `?family=one` for a family with one home, `?answer=lost` to lose the first answer, `?asked=yes` for nights that wait for the other parent, `?asked=same` for a request that ends after a yes to the other one, `?labs=ideas` for the two examples of the Labs drawing, which change nothing, `?today=free` for a day without plans. `?plans=` shows the waiting: `slow` for six seconds, `never` until Family gives up, `gone` for no answer, `unsure` when the connection was not confirmed, `back` for an answer to the second try.
 
 ## Outside parts
 
@@ -70,4 +98,4 @@ To see special cases, add one of these before the `#`: `?family=one` for a famil
 
 Packages were checked on December 26, 2026: `npm audit` found no known vulnerability, every package has a checksum, and three reach the browser: React, React DOM and its scheduler.
 
-Internal document revision: rev.3. External document version: 1.0.0. Last edited: 2027-01-02T08:20:21+00:00.
+Internal document revision: rev.4. External document version: 1.0.0. Last edited: 2027-01-02T13:02:41+00:00.

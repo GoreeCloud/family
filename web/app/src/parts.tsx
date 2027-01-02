@@ -5,6 +5,7 @@ import { FIRST_DAY, LAST_DAY, TODAY, type Added, type Draft, type Entry, type Fa
 import { BackIcon, CloseIcon, NextIcon } from './icons.tsx';
 import { day, iso, monthCells, monthOf, shiftMonth, type Agreement, type Day, type Decision, type Exception, type Month, type Slot } from './plan.ts';
 import { type Labs } from './ideas.ts';
+import { type Silent } from './waiting.ts';
 import { HouseKey } from './scene.tsx';
 import { clock, dayNumber, longDay, monthName, of } from './words.ts';
 
@@ -31,7 +32,8 @@ export const toSetup = (step: number): string => `#/setup/${step}`;
 export interface Shared {
   family: Family; agreement: Agreement; dark: boolean; wide: boolean; tablet: boolean; place: Place;
   todos: readonly Todo[]; toggle: (id: string) => void; labs: Labs; setLabs: (now: Labs) => void;
-  say: (text: string) => void; decide: (d: Decision) => Promise<void>; lookAgain: () => Promise<void>; waiting: boolean; sent: string;
+  /** `done` has a check in front of it. */
+  say: (text: string, done?: boolean) => void; decide: (d: Decision) => Promise<void>; lookAgain: () => Promise<void>; waiting: boolean; sent: string;
   entries: (d: Day) => Entry[]; add: (e: Added) => void;
   /** Nights that this person asked for and that nobody has answered yet. Each parent has one open request at a time, like the core. */
   asked: Exception | null; /** Ended because of a yes to the other request. */ ended: Exception | null; ask: (e: Exception) => void; takeBack: () => void;
@@ -42,7 +44,16 @@ export interface Shared {
   /** Whether something is still waiting to go out. */
   unsent: boolean;
   showTips: () => void;
+  /** The plans are on their way, so nobody knows yet who is where. */
+  loading: boolean;
+  /** They came a moment ago. */
+  fresh: boolean;
+  /** The last try, when nobody answered. */
+  silent: Silent | null; tryNow: () => void;
+  /** What a demo says next to everything that can be typed into. */
+  note: string | undefined;
 }
+export const Note = ({ s }: { s: Shared }) => (s.note ? <p className="quiet real">{s.note}</p> : null);
 
 export function Heading({ children, className, level: Level = 'h1' }: { children: ReactNode; className?: string; level?: 'h1' | 'h2' }) {
   return <Level className={className} tabIndex={Level === 'h1' ? -1 : undefined}>{children}</Level>;
@@ -68,7 +79,7 @@ export function Night({ d, home, s, ringed, today }: { d: Day; home: Slot; s: Sh
   const one = s.family.homes === 1;
   return <span className={nightClass(one || home === 'A', ringed && 'ringed', today && 'now')}>{dayNumber(d)}<span className="sr">{one ? '' : `, at ${of(s.family.names[home])}`}{today ? ', today' : ''}</span></span>;
 }
-export function HomeKey({ s, slot, note, size }: { s: Shared; slot: Slot; note: string; size: number }) {
+export function HomeKey({ s, slot, note, size }: { s: Shared; slot: Slot; note: ReactNode; size: number }) {
   return <div className="key"><HouseKey dark={s.dark} second={slot === 'B'} size={size} /><span><strong>At {of(s.family.names[slot])}</strong><small>{note}</small></span></div>;
 }
 export const EARLIEST: Month = shiftMonth(monthOf(FIRST_DAY), 1);
@@ -98,12 +109,12 @@ export function MonthGrid({ s, month, chosen, choose, move = choose, picked, all
     <div className="month" ref={grid} role="group" aria-label={`${monthName(cells[10]?.day ?? chosen)} ${month.year}`} onKeyDown={keys}>
       {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((x, i) => <span key={i} className="weekday" aria-hidden="true">{x}</span>)}
       {cells.map((c) => {
-        const n = picked ? 0 : s.entries(c.day).length;
+        const n = picked || s.loading ? 0 : s.entries(c.day).length;
         const on = picked ? picked(c.day) : c.day === chosen;
         const may = !allowed || allowed(c.day);
-        const one = family.homes === 1;
+        const one = family.homes === 1 || s.loading;
         const name = [longDay(c.day), one ? '' : `at ${of(family.names[c.home])}`, c.day === TODAY ? 'today' : '', n ? (n === 1 ? '1 event' : `${n} events`) : ''].filter(Boolean).join(', ');
-        const cls = nightClass(one || c.home === 'A', !c.inside && 'faded', on && 'ringed', c.day === TODAY && 'now', !may && 'closed', !may && c.day < TODAY && 'past');
+        const cls = s.loading ? ['night unknown', on && 'ringed', !may && 'closed'].filter(Boolean).join(' ') : nightClass(one || c.home === 'A', !c.inside && 'faded', on && 'ringed', c.day === TODAY && 'now', !may && 'closed', !may && c.day < TODAY && 'past');
         return <button key={c.day} type="button" className={cls} aria-label={name} aria-pressed={on} aria-disabled={may ? undefined : true} tabIndex={c.day === stop ? 0 : -1} onClick={() => { if (may) choose(c.day); }}>{c.number}{n > 0 && <i aria-hidden="true" />}</button>;
       })}
     </div>

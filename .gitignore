@@ -6,3 +6,4 @@ target/
 *.key
 node_modules/
 web/app/dist/
+web/app/dist-demo/
