@@ -306,6 +306,42 @@ function Low({ dark, label, sky, children }: SceneProps & { sky: number; childre
     </Frame>
   );
 }
+/** A small house that is still being built. The first window is lit once there is something to try. */
+function Site({ dark, lit }: { dark: boolean; lit: boolean }) {
+  const p = palette(dark);
+  const [beam, wood] = dark ? ['#B67E50', '#D9A06B'] : ['#A96C3D', '#C98A55'];
+  return (
+    <>
+      <path d="M0-150V-88" stroke={beam} strokeWidth="8" /><path d="M-46-112H46" stroke={beam} strokeWidth="7" />
+      {[10, 38, 66].map((x) => <rect key={x} x={x} y="-84" width="8" height="78" fill={wood} />)}
+      <rect x="-74" y="-84" width="78" height="78" fill={p.first.wall} /><rect x="-80" y="-92" width="160" height="9" rx="2" fill={beam} /><rect x="-86" y="-8" width="172" height="10" rx="3" fill={beam} />
+      <path d="M0-154L92-84" stroke={wood} strokeWidth="9" strokeLinecap="round" /><path d="M-94-84L0-156" stroke={p.first.roof} strokeWidth="17" strokeLinecap="round" />
+      <rect className="window" x="-58" y="-68" width="40" height="42" rx="7" fill={lit ? p.first.window : p.second.window} />
+      <path d="M98 0L64-122M130 0L96-122M98-14h26M92-33h26M87-52h26M82-71h26M76-90h26M71-109h26" fill="none" stroke={p.first.roof2} strokeWidth="5" strokeLinecap="round" />
+      <rect x="-154" y="-9" width="56" height="9" rx="2" fill={wood} /><rect x="-148" y="-19" width="50" height="9" rx="2" fill={beam} /><rect x="-140" y="-29" width="38" height="9" rx="2" fill={wood} />
+    </>
+  );
+}
+export function LabsScene({ dark, label, lit }: SceneProps & { lit: boolean }) {
+  const p = palette(dark);
+  const id = useId();
+  return (
+    <Low dark={dark} label={label} sky={330}>
+      <defs><linearGradient id={id} gradientUnits="userSpaceOnUse" x2="0" y1="295" y2="380"><stop stopColor={p.hills[2]?.[0]} /><stop offset="1" stopColor={p.hills[2]?.[1]} /></linearGradient><radialGradient id={`${id}g`}><stop stopColor={p.glow} stopOpacity={p.glowStrength} /><stop offset="1" stopColor="#FFD98A" stopOpacity="0" /></radialGradient></defs>
+      {dark ? <Stars dy={-58} /> : <Cloud x={66} y={142} size={0.6} color="#fff" opacity={0.8} />}
+      <path d="M0 286C90 262 250 262 390 290C520 316 900 280 1790 300V380H-1400V300C-700 330-90 310 0 286z" fill={p.hills[0]?.[0]} /><path d={MEADOW} fill={`url(#${id})`} />
+      <g transform="translate(190 310)">{lit && <ellipse cx="-34" cy="-48" rx="104" ry="80" fill={`url(#${id}g)`} />}<Site dark={dark} lit={lit} /></g>
+    </Low>
+  );
+}
+/** The same house without a sky, next to the list of settings on a computer. */
+export function LabsPicture({ dark, label, lit }: SceneProps & { lit: boolean }) {
+  return (
+    <svg className="labs-picture" role="img" aria-label={label} viewBox="0 0 640 236">
+      <path d="M0 236C120 178 250 196 340 206S560 190 640 236z" fill={dark ? '#6E4289' : '#C4ABE2'} opacity=".55" /><g transform="translate(310 216)"><Site dark={dark} lit={lit} /></g>
+    </svg>
+  );
+}
 export function SchoolScene({ dark, label }: SceneProps) {
   const p = palette(dark);
   const c = p.first;

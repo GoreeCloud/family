@@ -268,7 +268,7 @@ fn a_plan_notices_a_step_back_between_two_beats() {
     server("revert");
     // The last beat is in the older database as well, so the clock is content.
     assert_eq!(beat(&store), Ok(Beat::Sound));
-    assert!(p.unguarded(B).unwrap().latest.is_none());
+    assert!(p.unguarded(B).unwrap().requests.is_empty());
     assert_eq!(
         p.view(B, &store),
         Err(WitnessedError::Storage(StorageError::AuthorityRolledBack))

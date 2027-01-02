@@ -3,11 +3,12 @@
 import { useId, useState, type ReactNode } from 'react';
 import { type Draft } from './demo.ts';
 import { Choice, NextIcon, SearchIcon } from './icons.tsx';
-import { Facts, Heading, to, toSetup, Top, type Fact, type Shared, type View } from './parts.tsx';
+import { Facts, Heading, NewDot, to, toSetup, Top, type Fact, type Shared, type View } from './parts.tsx';
+import { hasNew } from './ideas.ts';
 import { Person } from './scene.tsx';
 
 export const NIGHTS: Record<Draft['pattern'], string> = { week: 'Week by week', twoTwoThree: 'Two, two, three', weekend: 'Every other weekend', own: 'Your own' };
-interface Item extends Fact { readonly find: string; readonly view?: View }
+interface Item extends Fact { readonly find: string; readonly view?: View; readonly dot?: boolean }
 function groups(s: Shared): { name: string; items: Item[] }[] {
   const { family } = s;
   const two = family.homes === 2;
@@ -19,7 +20,7 @@ function groups(s: Shared): { name: string; items: Item[] }[] {
       ...(two ? [{ label: 'How the nights go', find: 'plan week pattern schedule', value: NIGHTS[s.draft.pattern], href: toSetup(3) }, page('Requests', 'requests', 'asked nights waiting', s.asked || s.agreement.request.state === 'pending' ? 'Waiting' : undefined)] : []),
     ] },
     { name: 'This app', items: [later('Notifications', 'reminders sound'), later('Look', 'dark light theme color', 'Like my device'), page('Privacy and screenshots', 'privacy', 'lock recording hide', 'Allowed')] },
-    { name: 'More', items: [page('AI', 'ai', 'openrouter artificial intelligence', 'Off'), page('Support', 'support', 'help bug tips problem'), later('About Family', 'version license')] },
+    { name: 'More', items: [page('AI', 'ai', 'openrouter artificial intelligence', 'Off'), { ...page('GoreeCloud Labs', 'labs', 'experiments ideas try new features beta'), dot: hasNew(s.labs) }, page('Support', 'support', 'help bug tips problem'), later('About Family', 'version license')] },
   ];
 }
 function Search({ label, value, change }: { label: string; value: string; change: (v: string) => void }) {
@@ -43,10 +44,10 @@ export function Settings({ s }: { s: Shared }) {
   );
 }
 /** One page of the settings. */
-function Pane({ s, view, title, children }: { s: Shared; view: View; title: string; children: ReactNode }) {
+export function Pane({ s, view, title, children }: { s: Shared; view: View; title: string; children: ReactNode }) {
   const [text, setText] = useState('');
   if (!s.wide) return <main className="settings column"><Top title={title} back={to('settings')} />{children}</main>;
-  const link = (i: Item) => <li key={i.label}>{i.href ? <a href={i.href} aria-current={i.view === view ? 'page' : undefined}>{i.label}</a> : <button type="button" onClick={i.press}>{i.label}</button>}</li>;
+  const link = (i: Item) => <li key={i.label}>{i.href ? <a href={i.href} aria-current={i.view === view ? 'page' : undefined}>{i.label}{i.dot && <NewDot />}</a> : <button type="button" onClick={i.press}>{i.label}</button>}</li>;
   const me: Item = { label: 'Profile', find: 'name photo email username', view: 'profile', href: to('profile') };
   return (
     <main className="settings two-pane">

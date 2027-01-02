@@ -98,7 +98,10 @@ pub enum RequestState {
     Declined,
     Withdrawn,
     Expired,
+    /// Access changed or a new epoch started.
     Cancelled,
+    /// The other parent's request for some of the same days was accepted.
+    Superseded,
 }
 impl RequestState {
     fn decode(raw: &str) -> Result<Self, StorageError> {
@@ -109,6 +112,7 @@ impl RequestState {
             "withdrawn" => Ok(Self::Withdrawn),
             "expired" => Ok(Self::Expired),
             "cancelled" => Ok(Self::Cancelled),
+            "superseded" => Ok(Self::Superseded),
             _ => Err(StorageError::InvalidResponse),
         }
     }
@@ -132,7 +136,7 @@ fn valid_revision(r: u64) -> bool {
 fn valid_ref(r: ProposalRef) -> bool {
     valid_scope(r.base.scope)
         && (1..MAX_REVISION).contains(&r.base.revision)
-        && (r.base.revision..=MAX_SEQUENCE).contains(&r.sequence)
+        && (1..=MAX_SEQUENCE).contains(&r.sequence)
 }
 fn day(v: (u16, u8, u8)) -> Result<CivilDay, StorageError> {
     CivilDay::from_ymd(v.0, v.1, v.2).ok_or(StorageError::InvalidResponse)
@@ -162,7 +166,7 @@ pub struct DecodedDay {
     pub exception: bool,
     pub assignment_changed: bool,
 }
-pub struct DecodedLatest {
+pub struct DecodedRequest {
     pub sequence: i64,
     pub base_revision: i64,
     pub state: String,
@@ -178,10 +182,11 @@ pub struct DecodedCalendar {
     pub authority_version: i64,
     pub revision: i64,
     pub days: Vec<DecodedDay>,
-    pub latest: Option<DecodedLatest>,
+    /// The newest request of each parent who ever sent one, newest first.
+    pub requests: Vec<DecodedRequest>,
 }
 #[derive(Debug, Eq, PartialEq)]
-pub struct LatestRequest {
+pub struct ParentRequest {
     pub reference: ProposalRef,
     pub state: RequestState,
     pub exception: ScheduleException,
@@ -192,7 +197,8 @@ pub struct Calendar {
     pub stamp: AuthorityStamp,
     pub revision: PlanRevision,
     pub days: Vec<ProjectedDay>,
-    pub latest: Option<LatestRequest>,
+    /// The newest request of each parent who ever sent one, newest first.
+    pub requests: Vec<ParentRequest>,
 }
 fn reference(scope: PlanScope, base: i64, sequence: i64) -> Result<ProposalRef, StorageError> {
     let r = ProposalRef {
@@ -239,44 +245,58 @@ pub fn decode_calendar(
             assignment_changed: d.assignment_changed,
         });
     }
-    let latest = match raw.latest {
-        None if revision == 1 && days.iter().all(|d| !d.exception) => None,
-        None => return Err(bad),
-        Some(p) => {
-            let r = reference(raw.scope, p.base_revision, p.sequence)?;
-            let state = RequestState::decode(&p.state)?;
-            let first = day(p.first)?;
-            let last = day(p.last)?;
-            let care = slot(&p.slot)?;
-            if first > last || state.resulting_revision(r.base.revision) != revision {
-                return Err(bad);
-            }
-            // The persistent fixture permits only additive nonoverlapping
-            // exceptions. A nonaccepted latest request cannot mark its range.
-            if days.iter().any(|d| {
-                d.day >= first
-                    && d.day <= last
-                    && if state == RequestState::Accepted {
-                        !d.exception || d.slot != care
-                    } else {
-                        d.exception
-                    }
-            }) || (revision == 1 && days.iter().any(|d| d.exception))
-            {
-                return Err(bad);
-            }
-            Some(LatestRequest {
-                reference: r,
-                state,
-                exception: ScheduleException {
-                    first,
-                    last,
-                    slot: care,
-                },
-                proposer: slot(&p.proposer)?,
-            })
+    if raw.requests.len() > 2 {
+        return Err(bad);
+    }
+    let mut requests: Vec<ParentRequest> = Vec::with_capacity(raw.requests.len());
+    for p in raw.requests {
+        let r = reference(raw.scope, p.base_revision, p.sequence)?;
+        let state = RequestState::decode(&p.state)?;
+        let proposer = slot(&p.proposer)?;
+        let exception = ScheduleException {
+            first: day(p.first)?,
+            last: day(p.last)?,
+            slot: slot(&p.slot)?,
+        };
+        let base = r.base.revision;
+        if exception.first > exception.last
+            || (state == RequestState::Pending && base != revision)
+            || requests
+                .last()
+                .is_some_and(|q| q.proposer == proposer || q.reference.sequence <= r.sequence)
+        {
+            return Err(bad);
         }
-    };
+        // Agreed exceptions are never changed and never overlap. Days of a
+        // request can be agreed otherwise only after its own base revision.
+        let wrong = |d: &&ProjectedDay| match state {
+            RequestState::Accepted => !d.exception || d.slot != exception.slot,
+            _ => base == revision && d.exception,
+        };
+        if days
+            .iter()
+            .filter(|d| (exception.first..=exception.last).contains(&d.day))
+            .any(|d| wrong(&d))
+        {
+            return Err(bad);
+        }
+        requests.push(ParentRequest {
+            reference: r,
+            state,
+            exception,
+            proposer,
+        });
+    }
+    // Every revision after the first comes from a yes, and the parent who got
+    // it has that request, or a later one, in this list.
+    let reached = requests
+        .iter()
+        .map(|r| r.state.resulting_revision(r.reference.base.revision))
+        .max()
+        .unwrap_or(1);
+    if reached != revision || (revision == 1 && days.iter().any(|d| d.exception)) {
+        return Err(bad);
+    }
     Ok(Calendar {
         stamp,
         revision: PlanRevision {
@@ -284,7 +304,7 @@ pub fn decode_calendar(
             revision,
         },
         days,
-        latest,
+        requests,
     })
 }
 
@@ -328,12 +348,15 @@ pub fn decode_receipt(
     let agreed = state.resulting_revision(r.base.revision);
     let roles_ok = match state {
         RequestState::Pending => false,
-        RequestState::Cancelled => resolver.is_none(),
+        RequestState::Cancelled | RequestState::Superseded => resolver.is_none(),
         RequestState::Accepted | RequestState::Declined => resolver.is_some_and(|s| s != proposer),
         RequestState::Withdrawn => resolver == Some(proposer),
         RequestState::Expired => resolver.is_some(),
     };
-    if r != expected
+    // An open request moves to a newer revision when another one is accepted.
+    if r.base.scope != expected.base.scope
+        || r.sequence != expected.sequence
+        || r.base.revision < expected.base.revision
         || raw.agreed_revision != agreed as i64
         || !roles_ok
         || !(0..=MAX_EPOCH_MICROS).contains(&raw.resolved_at_micros)
@@ -506,7 +529,7 @@ mod tests {
                     assignment_changed: false,
                 },
             ],
-            latest: Some(DecodedLatest {
+            requests: vec![DecodedRequest {
                 sequence: 1,
                 base_revision: 1,
                 state: "accepted".into(),
@@ -514,7 +537,7 @@ mod tests {
                 last: (2027, 1, 6),
                 slot: "B".into(),
                 proposer: "A".into(),
-            }),
+            }],
         }
     }
     fn r() -> ProposalRef {
@@ -580,9 +603,9 @@ mod tests {
         assert_eq!(decode_calendar(query(), Some(x)), Err(BAD));
     }
     #[test]
-    fn latest_must_match_revision() {
+    fn requests_must_match_revision() {
         let mut x = raw();
-        x.latest.as_mut().unwrap().state = "pending".into();
+        x.requests[0].state = "pending".into();
         assert_eq!(decode_calendar(query(), Some(x)), Err(BAD));
     }
     #[test]
@@ -592,16 +615,16 @@ mod tests {
         assert_eq!(decode_calendar(query(), Some(x)), Err(BAD));
     }
     #[test]
-    fn no_latest_at_revision_two() {
+    fn no_request_at_revision_two() {
         let mut x = raw();
-        x.latest = None;
+        x.requests.clear();
         assert_eq!(decode_calendar(query(), Some(x)), Err(BAD));
     }
     #[test]
     fn empty_initial_schedule() {
         let mut x = raw();
         x.revision = 1;
-        x.latest = None;
+        x.requests.clear();
         for d in &mut x.days {
             d.exception = false;
         }
@@ -611,17 +634,95 @@ mod tests {
     fn pending_exception_must_not_affect_calendar() {
         let mut x = raw();
         x.revision = 1;
-        x.latest.as_mut().unwrap().state = "pending".into();
+        x.requests[0].state = "pending".into();
         assert_eq!(decode_calendar(query(), Some(x)), Err(BAD));
     }
     #[test]
     fn nonaccepted_range_cannot_overlap_agreed_exception() {
         let mut x = raw();
-        let p = x.latest.as_mut().unwrap();
+        let p = &mut x.requests[0];
         p.sequence = 2;
         p.base_revision = 2;
         p.state = "declined".into();
         assert_eq!(decode_calendar(query(), Some(x)), Err(BAD));
+    }
+    /// The second parent's request next to the accepted one in `raw`.
+    fn second(state: &str, base: i64, first: u8, last: u8) -> DecodedCalendar {
+        let mut x = raw();
+        x.requests.insert(
+            0,
+            DecodedRequest {
+                sequence: 2,
+                base_revision: base,
+                state: state.into(),
+                first: (2027, 1, first),
+                last: (2027, 1, last),
+                slot: "B".into(),
+                proposer: "B".into(),
+            },
+        );
+        x
+    }
+    #[test]
+    fn each_parent_has_a_request() {
+        for x in [
+            second("pending", 2, 7, 8),
+            second("superseded", 1, 6, 8),
+            second("declined", 1, 6, 8),
+            second("withdrawn", 2, 7, 8),
+        ] {
+            let c = decode_calendar(query(), Some(x)).unwrap();
+            assert_eq!(c.requests.len(), 2);
+            assert_eq!(
+                c.requests.iter().map(|r| r.proposer).collect::<Vec<_>>(),
+                [CareSlot::B, CareSlot::A]
+            );
+        }
+    }
+    #[test]
+    fn impossible_pairs_of_requests() {
+        // Open, but for an older plan or for days that are agreed already.
+        let mut wrong = vec![second("pending", 1, 7, 8), second("pending", 2, 6, 8)];
+        // Two accepted requests need revision three.
+        wrong.push(second("accepted", 2, 7, 8));
+        let mut same = second("pending", 2, 7, 8);
+        same.requests[0].proposer = "A".into();
+        wrong.push(same);
+        let mut order = second("pending", 2, 7, 8);
+        order.requests.reverse();
+        wrong.push(order);
+        let mut three = second("pending", 2, 7, 8);
+        three.requests.extend(second("pending", 1, 9, 9).requests);
+        let [a, b, c, _] = &mut three.requests[..] else {
+            panic!()
+        };
+        (a.sequence, b.sequence, c.sequence) = (4, 3, 2);
+        c.state = "declined".into();
+        three.requests.pop();
+        wrong.push(three);
+        let mut nothing_agreed = second("pending", 1, 7, 8);
+        nothing_agreed.revision = 2;
+        nothing_agreed.requests.pop();
+        wrong.push(nothing_agreed);
+        for (n, x) in wrong.into_iter().enumerate() {
+            assert_eq!(decode_calendar(query(), Some(x)), Err(BAD), "case {n}");
+        }
+    }
+    #[test]
+    fn receipt_of_a_request_that_moved_on() {
+        let moved = |base, agreed| {
+            let mut x = receipt();
+            (x.base_revision, x.agreed_revision) = (base, agreed);
+            decode_receipt(r(), Some(x)).map(|v| v.agreed.revision)
+        };
+        assert_eq!(moved(2, 3), Ok(3));
+        let mut later = r();
+        later.base.revision = 2;
+        assert_eq!(decode_receipt(later, Some(receipt())), Err(BAD));
+        let mut x = receipt();
+        x.state = "superseded".into();
+        x.agreed_revision = 1;
+        assert_eq!(decode_receipt(r(), Some(x)), Err(BAD));
     }
     #[test]
     fn invalid_window() {
@@ -667,6 +768,11 @@ mod tests {
         assert_eq!(decode_receipt(r(), Some(x)), Err(BAD));
         let mut x = receipt();
         x.state = "cancelled".into();
+        x.agreed_revision = 1;
+        x.resolver = None;
+        assert!(decode_receipt(r(), Some(x)).is_ok());
+        let mut x = receipt();
+        x.state = "superseded".into();
         x.agreed_revision = 1;
         x.resolver = None;
         assert!(decode_receipt(r(), Some(x)).is_ok());

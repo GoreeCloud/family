@@ -2,6 +2,34 @@
 
 Nothing has been released or deployed. All entries describe synthetic, experimental source.
 
+## 2027-01-02 — One open request for each parent
+
+**Changed behavior**
+
+- Both parents may have a request open at the same time, one each. Before, the first one blocked the other parent.
+- A yes ends the other request if both are for some of the same days, and its sender can see why. A request for other days stays open and moves to the new plan. See [the rules](PARENTING-SCHEDULE.md#two-open-requests).
+- `ParentingView`, the calendar answer and `parenting_view` in the database list the newest request of each parent in place of one latest request. Receipts say who had asked, and have the new outcome `superseded`.
+
+**Checks**
+
+- The Rust core grew from 221 to 231 tests and the database suite from 420 to 448 checks. One more live test covers the whole way through the adapter.
+
+## 2027-01-02 — GoreeCloud Labs, and what happens to the other request
+
+**Added**
+
+- GoreeCloud Labs in Settings, from the approved drawings, in light and dark for phone, tablet and computer. There is nothing to try yet. Every idea will start off, has its own switch, and says what may go wrong and what it sends. One button turns all of them off. Something new shows a dot, never an alert.
+
+**Changed**
+
+- A yes ends your own open request when both are for some of the same nights. You are told at once, and it stays in the list as ended. A request for other nights stays open.
+
+**Checks**
+
+- Unit tests of the web app grew from 21 to 23. The browser checks cover both, at every size, in light and dark and with very large text.
+
+**Honest limits:** what you turn on is not saved yet, because the app saves nothing. “Tell us” leads to Support, whose report form is still missing.
+
 ## 2027-01-02 — Witness store and heartbeat
 
 **Security**
@@ -104,4 +132,4 @@ Civil-day schedules, revision-bound change requests, participant authorization, 
 
 Synthetic policy, records, collaboration, Sharing Passes, database contract and fictional web preview. See [implemented features](IMPLEMENTED%20FEATURES.md).
 
-Internal document revision: rev.7. External document version: 1.0.0. Last edited: 2027-01-02T07:30:24+00:00.
+Internal document revision: rev.8. External document version: 1.0.0. Last edited: 2027-01-02T08:28:29+00:00.

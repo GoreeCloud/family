@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { called, DemoAnswers, DRAFT, entriesOn, familyFrom, her, ONE_HOME, PLAN, planFrom, she, REQUEST, TODAY, TWO_HOMES } from '../src/demo.ts';
-import { answer, canAsk, cycleOf, day, effect, homeOn, iso, monthCells, monthOf, nextMove, nights, PATTERNS, pick, shiftMonth, weekday, withException } from '../src/plan.ts';
+import { allOff, EXAMPLES, hasNew, IDEAS, look, startLabs, turn } from '../src/ideas.ts';
+import { answer, canAsk, cycleOf, day, effect, endsWith, homeOn, iso, monthCells, monthOf, nextMove, nights, PATTERNS, pick, shiftMonth, weekday, withException } from '../src/plan.ts';
 import { clock, leftToday, list, nearDay, nightsText } from '../src/words.ts';
 
 test('days are exact and refuse what is not a day', () => {
@@ -55,6 +56,24 @@ test('a request changes nothing until the other home accepts it', () => {
 test('agreed exceptions never overlap', () => {
   const plan = { ...withException(PLAN, REQUEST), revision: 2 };
   assert.equal(answer({ plan, request: REQUEST }, 'accept', 'A', TODAY), null);
+});
+test('a yes ends another request only when both are for the same night', () => {
+  const agreed = { first: 10, last: 12, slot: 'B' } as const;
+  for (const [first, last, ends] of [[7, 9, false], [7, 10, true], [11, 11, true], [5, 20, true], [12, 14, true], [13, 14, false]] as const) assert.equal(endsWith({ first, last, slot: 'A' }, agreed), ends, `${first} to ${last}`);
+});
+test('an idea in Labs is off until it is turned on, by itself', () => {
+  assert.deepEqual(IDEAS, [], 'nothing to try in this version');
+  assert.equal(hasNew(startLabs(IDEAS)), false);
+  const start = startLabs(EXAMPLES);
+  assert.equal(start.on.size, 0);
+  const one = turn(start, 'times');
+  assert.deepEqual([...one.on], ['times']);
+  assert.equal(start.on.size, 0, 'never changed in place');
+  assert.equal(turn(start, 'unknown'), start);
+  assert.equal(turn(one, 'times').on.size, 0);
+  assert.equal(allOff(turn(one, 'fridge')).on.size, 0);
+  assert.deepEqual([hasNew(start), hasNew(look(start)), hasNew({ ...start, tell: false })], [true, false, false]);
+  for (const i of EXAMPLES) assert.ok(i.name && i.does && i.risk && i.sends, 'each says what it does, what may go wrong and what it sends');
 });
 test('the effect is said in plain words', () => {
   assert.equal(effect(PLAN, REQUEST), 'She would go one night earlier.');

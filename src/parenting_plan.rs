@@ -32,10 +32,32 @@ pub enum Resolution {
     Expire,
 }
 
+/// How a request ended. Nobody chooses `Superseded`: it follows from a yes to
+/// the other parent's request for some of the same days.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Outcome {
+    Accepted,
+    Declined,
+    Withdrawn,
+    Expired,
+    Superseded,
+}
+impl From<Resolution> for Outcome {
+    fn from(r: Resolution) -> Self {
+        match r {
+            Resolution::Accept => Self::Accepted,
+            Resolution::Decline => Self::Declined,
+            Resolution::Withdraw => Self::Withdrawn,
+            Resolution::Expire => Self::Expired,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Receipt {
     pub proposal: ProposalRef,
-    pub outcome: Resolution,
+    pub proposer: CareSlot,
+    pub outcome: Outcome,
     pub agreed: PlanRevision,
 }
 
@@ -56,16 +78,31 @@ pub enum PlanError {
 
 struct Pending {
     reference: ProposalRef,
-    proposer: CareSlot,
     exception: ScheduleException,
     candidate: ParentingSchedule,
+}
+
+/// One place for each parent.
+fn place(slot: CareSlot) -> usize {
+    match slot {
+        CareSlot::A => 0,
+        CareSlot::B => 1,
+    }
+}
+fn other(slot: CareSlot) -> CareSlot {
+    match slot {
+        CareSlot::A => CareSlot::B,
+        CareSlot::B => CareSlot::A,
+    }
 }
 
 pub struct AgreedPlan {
     current: PlanRevision,
     agreed: ParentingSchedule,
-    pending: Option<Pending>,
-    last_receipt: Option<Receipt>,
+    /// At most one open request for each parent.
+    pending: [Option<Pending>; 2],
+    /// How each parent's latest finished request ended.
+    receipts: [Option<Receipt>; 2],
     sequence: u64,
     last_day: CivilDay,
 }
@@ -83,8 +120,8 @@ impl AgreedPlan {
         Ok(Self {
             current: PlanRevision { scope, revision: 1 },
             agreed,
-            pending: None,
-            last_receipt: None,
+            pending: [None, None],
+            receipts: [None, None],
             sequence: 0,
             last_day: today,
         })
@@ -94,14 +131,16 @@ impl AgreedPlan {
         self.current
     }
 
-    pub fn pending(&self) -> Option<(ProposalRef, CareSlot, ScheduleException)> {
-        self.pending
+    /// The open request of this parent.
+    pub fn pending(&self, proposer: CareSlot) -> Option<(ProposalRef, ScheduleException)> {
+        self.pending[place(proposer)]
             .as_ref()
-            .map(|p| (p.reference, p.proposer, p.exception))
+            .map(|p| (p.reference, p.exception))
     }
 
-    pub fn last_receipt(&self) -> Option<Receipt> {
-        self.last_receipt
+    /// How this parent's latest finished request ended.
+    pub fn receipt(&self, proposer: CareSlot) -> Option<Receipt> {
+        self.receipts[place(proposer)]
     }
 
     pub fn project(
@@ -134,7 +173,7 @@ impl AgreedPlan {
             return Err(PlanError::ClockRegression);
         }
         self.last_day = today;
-        if self.pending.is_some() {
+        if self.pending[place(actor)].is_some() {
             return Err(PlanError::PendingExists);
         }
         if exception.first <= today {
@@ -150,16 +189,18 @@ impl AgreedPlan {
             sequence,
         };
         self.sequence = sequence;
-        self.pending = Some(Pending {
+        self.pending[place(actor)] = Some(Pending {
             reference,
-            proposer: actor,
             exception,
             candidate,
         });
         Ok(reference)
     }
 
-    /// No implicit approval or rebasing. Rejection preserves plan and proposal,
+    /// No implicit approval. After a yes, the other parent's open request ends if
+    /// both are for some of the same days. Otherwise it stays open and moves to
+    /// the new revision, with a new reference: whoever answers it has to have
+    /// seen the changed plan. Rejection preserves plan and proposal,
     /// but advances the trusted date watermark for matching requests. Expiry is
     /// explicit; accepting on or after the first affected day is prohibited.
     pub fn resolve(
@@ -175,20 +216,22 @@ impl AgreedPlan {
         if today < self.last_day {
             return Err(PlanError::ClockRegression);
         }
-        let p = self
-            .pending
-            .as_ref()
-            .filter(|p| p.reference == reference)
+        let (proposer, p) = [CareSlot::A, CareSlot::B]
+            .into_iter()
+            .find_map(|slot| {
+                let p = self.pending[place(slot)].as_ref()?;
+                (p.reference == reference).then_some((slot, p))
+            })
             .ok_or(PlanError::NoMatchingProposal)?;
         self.last_day = today;
         match action {
             Resolution::Expire if today < p.exception.first => return Err(PlanError::NotExpired),
             Resolution::Expire => {}
             _ if today >= p.exception.first => return Err(PlanError::Expired),
-            Resolution::Accept | Resolution::Decline if actor == p.proposer => {
+            Resolution::Accept | Resolution::Decline if actor == proposer => {
                 return Err(PlanError::WrongParticipant)
             }
-            Resolution::Withdraw if actor != p.proposer => return Err(PlanError::WrongParticipant),
+            Resolution::Withdraw if actor != proposer => return Err(PlanError::WrongParticipant),
             _ => {}
         }
         let revision = if action == Resolution::Accept {
@@ -199,18 +242,40 @@ impl AgreedPlan {
         } else {
             self.current.revision
         };
-        let p = self.pending.take().expect("validated pending proposal");
+        let p = self.pending[place(proposer)]
+            .take()
+            .expect("validated pending proposal");
+        self.current.revision = revision;
         if action == Resolution::Accept {
             self.agreed = p.candidate;
+            self.move_or_end(other(proposer));
         }
-        self.current.revision = revision;
         let receipt = Receipt {
             proposal: reference,
-            outcome: action,
+            proposer,
+            outcome: action.into(),
             agreed: self.current,
         };
-        self.last_receipt = Some(receipt);
+        self.receipts[place(proposer)] = Some(receipt);
         Ok(receipt)
+    }
+    fn move_or_end(&mut self, slot: CareSlot) {
+        let Some(mut p) = self.pending[place(slot)].take() else {
+            return;
+        };
+        // Refused when a day is agreed already, or when the plan is full.
+        if let Ok(candidate) = self.agreed.with_exception(p.exception) {
+            p.reference.base = self.current;
+            p.candidate = candidate;
+            self.pending[place(slot)] = Some(p);
+        } else {
+            self.receipts[place(slot)] = Some(Receipt {
+                proposal: p.reference,
+                proposer: slot,
+                outcome: Outcome::Superseded,
+                agreed: self.current,
+            });
+        }
     }
 }
 
@@ -253,9 +318,9 @@ mod tests {
         let mut p = plan();
         let r = propose(&mut p);
         assert_eq!(slot(&p, 5), A);
-        assert_eq!(p.pending().unwrap().0, r);
+        assert_eq!(p.pending(A).unwrap().0, r);
         assert_eq!(p.revision().revision, 1);
-        assert_eq!(p.last_receipt(), None);
+        assert_eq!(p.receipt(A), None);
     }
     #[test]
     fn acceptance_changes_only_agreed_interval() {
@@ -267,8 +332,8 @@ mod tests {
         assert_eq!(slot(&p, 5), B);
         assert_eq!(slot(&p, 6), B);
         assert_eq!(slot(&p, 7), A);
-        assert!(p.pending().is_none());
-        assert_eq!(p.last_receipt(), Some(receipt));
+        assert!(p.pending(A).is_none());
+        assert_eq!(p.receipt(A), Some(receipt));
     }
     #[test]
     fn self_approval_and_self_decline_rejected() {
@@ -277,7 +342,7 @@ mod tests {
         for a in [Resolution::Accept, Resolution::Decline] {
             assert_eq!(p.resolve(r, A, day(2), a), Err(PlanError::WrongParticipant));
         }
-        assert_eq!(p.pending().unwrap().0, r);
+        assert_eq!(p.pending(A).unwrap().0, r);
         assert_eq!(slot(&p, 5), A);
     }
     #[test]
@@ -295,7 +360,7 @@ mod tests {
                 .revision,
             1
         );
-        assert!(p.pending().is_none());
+        assert!(p.pending(A).is_none());
         assert_eq!(slot(&p, 5), A);
     }
     #[test]
@@ -303,7 +368,7 @@ mod tests {
         let mut p = plan();
         let r = propose(&mut p);
         let receipt = p.resolve(r, B, day(2), Resolution::Decline).unwrap();
-        assert_eq!(receipt.outcome, Resolution::Decline);
+        assert_eq!(receipt.outcome, Outcome::Declined);
         assert_eq!(p.revision().revision, 1);
         assert_eq!(slot(&p, 5), A);
     }
@@ -385,14 +450,14 @@ mod tests {
         }
     }
     #[test]
-    fn second_pending_proposal_rejected() {
+    fn second_request_of_the_same_parent_rejected() {
         let mut p = plan();
         let r = propose(&mut p);
         assert_eq!(
-            p.propose(p.revision(), B, day(1), exception(7, 8)),
+            p.propose(p.revision(), A, day(1), exception(7, 8)),
             Err(PlanError::PendingExists)
         );
-        assert_eq!(p.pending().unwrap().0, r);
+        assert_eq!(p.pending(A).unwrap().0, r);
     }
     #[test]
     fn past_and_current_day_changes_rejected() {
@@ -403,7 +468,7 @@ mod tests {
                 Err(PlanError::NotFuture)
             );
         }
-        assert!(p.pending().is_none());
+        assert!(p.pending(A).is_none());
     }
     #[test]
     fn deadline_expires_at_first_day() {
@@ -454,7 +519,7 @@ mod tests {
             p.resolve(r, B, day(2), Resolution::Accept),
             Err(PlanError::NoMatchingProposal)
         );
-        assert_eq!(p.pending().unwrap().0, next);
+        assert_eq!(p.pending(A).unwrap().0, next);
     }
     #[test]
     fn accepted_reference_cannot_replay() {
@@ -478,7 +543,7 @@ mod tests {
                 ScheduleError::OverlappingExceptions
             ))
         );
-        assert!(p.pending().is_none());
+        assert!(p.pending(A).is_none());
         assert_eq!(p.revision().revision, 2);
     }
     #[test]
@@ -488,7 +553,7 @@ mod tests {
             p.propose(p.revision(), A, day(1), exception(6, 5)),
             Err(PlanError::InvalidSchedule(ScheduleError::InvalidException))
         );
-        assert!(p.pending().is_none());
+        assert!(p.pending(A).is_none());
     }
     #[test]
     fn expired_observation_prevents_backdated_acceptance() {
@@ -516,7 +581,7 @@ mod tests {
         let mut p = plan();
         let r = propose(&mut p);
         assert_eq!(
-            p.propose(p.revision(), B, day(5), exception(7, 8)),
+            p.propose(p.revision(), A, day(5), exception(7, 8)),
             Err(PlanError::PendingExists)
         );
         assert_eq!(
@@ -533,7 +598,7 @@ mod tests {
             p.propose(p.revision(), A, day(1), exception(5, 6)),
             Err(PlanError::Exhausted)
         );
-        assert!(p.pending().is_none());
+        assert!(p.pending(A).is_none());
         p.sequence = 0;
         p.current.revision = u64::MAX;
         let r = propose(&mut p);
@@ -541,7 +606,115 @@ mod tests {
             p.resolve(r, B, day(2), Resolution::Accept),
             Err(PlanError::Exhausted)
         );
-        assert_eq!(p.pending().unwrap().0, r);
+        assert_eq!(p.pending(A).unwrap().0, r);
         assert_eq!(slot(&p, 5), A);
+    }
+    fn both(a: (u8, u8), b: (u8, u8)) -> (AgreedPlan, ProposalRef, ProposalRef) {
+        let mut p = plan();
+        let mut ask = |slot, (first, last)| {
+            p.propose(p.revision(), slot, day(1), exception(first, last))
+                .unwrap()
+        };
+        let (x, y) = (ask(A, a), ask(B, b));
+        (p, x, y)
+    }
+    #[test]
+    fn each_parent_may_have_one_open_request() {
+        // Even for the same days: nothing is agreed yet.
+        let (p, a, b) = both((5, 6), (6, 7));
+        assert_eq!((a.sequence, b.sequence), (1, 2));
+        assert_eq!(p.pending(A).unwrap(), (a, exception(5, 6)));
+        assert_eq!(p.pending(B).unwrap(), (b, exception(6, 7)));
+        assert_eq!((slot(&p, 5), slot(&p, 6), slot(&p, 7)), (A, A, A));
+    }
+    #[test]
+    fn a_yes_ends_the_other_request_for_the_same_days() {
+        for (a, b) in [
+            ((5, 6), (6, 7)),
+            ((6, 7), (5, 6)),
+            ((5, 9), (6, 7)),
+            ((6, 7), (5, 9)),
+        ] {
+            let (mut p, x, y) = both(a, b);
+            let yes = p.resolve(y, A, day(2), Resolution::Accept).unwrap();
+            assert_eq!((yes.outcome, yes.proposer), (Outcome::Accepted, B));
+            assert_eq!(p.pending(A), None);
+            let ended = p.receipt(A).unwrap();
+            assert_eq!((ended.outcome, ended.proposal), (Outcome::Superseded, x));
+            assert_eq!(ended.agreed, p.revision());
+            assert_eq!(p.receipt(B), Some(yes));
+            assert_eq!(
+                p.resolve(x, B, day(2), Resolution::Accept),
+                Err(PlanError::StaleRevision)
+            );
+            assert_eq!(p.revision().revision, 2);
+        }
+    }
+    #[test]
+    fn a_yes_keeps_the_other_request_for_other_days() {
+        let (mut p, x, y) = both((5, 6), (7, 8));
+        p.resolve(y, A, day(2), Resolution::Accept).unwrap();
+        let (moved, days) = p.pending(A).unwrap();
+        assert_eq!((moved.sequence, days), (x.sequence, exception(5, 6)));
+        assert_eq!(moved.base, p.revision());
+        assert_eq!(p.receipt(A), None);
+        // The answer has to be for the plan as it is now.
+        assert_eq!(
+            p.resolve(x, B, day(2), Resolution::Accept),
+            Err(PlanError::StaleRevision)
+        );
+        let second = p.resolve(moved, B, day(2), Resolution::Accept).unwrap();
+        assert_eq!(second.agreed.revision, 3);
+        // Both changes are in the plan, not only the last one.
+        let days = [4, 5, 6, 7, 8, 9].map(|n| slot(&p, n));
+        assert_eq!(days, [A, B, B, B, B, A]);
+    }
+    #[test]
+    fn anything_but_a_yes_leaves_the_other_request_alone() {
+        for (who, action) in [
+            (A, Resolution::Decline),
+            (B, Resolution::Withdraw),
+            (A, Resolution::Expire),
+        ] {
+            let (mut p, x, y) = both((8, 9), (7, 8));
+            let now = day(if action == Resolution::Expire { 7 } else { 2 });
+            p.resolve(y, who, now, action).unwrap();
+            assert_eq!(p.pending(A).unwrap().0, x);
+            assert_eq!(p.pending(B), None);
+            assert_eq!(p.receipt(A), None);
+            p.resolve(x, B, now, Resolution::Accept).unwrap();
+        }
+    }
+    #[test]
+    fn nobody_answers_their_own_request_when_both_are_open() {
+        let (mut p, x, y) = both((5, 6), (7, 8));
+        for (reference, own) in [(x, A), (y, B)] {
+            for action in [Resolution::Accept, Resolution::Decline] {
+                assert_eq!(
+                    p.resolve(reference, own, day(2), action),
+                    Err(PlanError::WrongParticipant)
+                );
+            }
+        }
+        assert!(p.pending(A).is_some() && p.pending(B).is_some());
+    }
+    #[test]
+    fn a_full_plan_ends_the_other_request() {
+        let far = |n: i32| day(20).checked_add_days(n).unwrap();
+        let many = (0..127)
+            .map(|n| ScheduleException {
+                first: far(2 * n),
+                last: far(2 * n),
+                slot: B,
+            })
+            .collect();
+        let schedule = ParentingSchedule::new(day(1), vec![A], many).unwrap();
+        let mut p = AgreedPlan::new(scope(), schedule, day(1)).unwrap();
+        let x = p.propose(p.revision(), A, day(1), exception(5, 6)).unwrap();
+        let y = p.propose(p.revision(), B, day(1), exception(7, 8)).unwrap();
+        p.resolve(x, B, day(2), Resolution::Accept).unwrap();
+        assert_eq!(p.pending(B), None);
+        let ended = p.receipt(B).unwrap();
+        assert_eq!((ended.outcome, ended.proposal), (Outcome::Superseded, y));
     }
 }

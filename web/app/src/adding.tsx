@@ -4,7 +4,7 @@ import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { EARLIER, she, TODAY } from './demo.ts';
 import { CloseIcon, NextIcon } from './icons.tsx';
 import { Arrows, EARLIEST, Facts, go, Heading, LATEST, MonthGrid, nightClass, order, Top, to, type Shared, type View } from './parts.tsx';
-import { canAsk, effect, monthOf, pick, type Day, type Month, type Slot } from './plan.ts';
+import { canAsk, effect, homeOn, monthOf, pick, type Day, type Month, type Slot } from './plan.ts';
 import { HouseKey, Person, WalkScene } from './scene.tsx';
 import { clock, dayNumber, longDate, monthName, nearDay, nightsText, of, shortDate, weekdayName } from './words.ts';
 
@@ -122,7 +122,7 @@ function Request({ nights, title, note, href }: { nights: readonly { day: Day; h
 }
 const span = (first: Day, last: Day, home: Slot) => Array.from({ length: last - first + 1 }, (_, i) => ({ day: first + i, home }));
 export function Requests({ s }: { s: Shared }) {
-  const { family, agreement, asked } = s;
+  const { family, agreement, asked, ended } = s;
   const { request } = agreement;
   const them = family.names[request.proposer];
   const pending = request.state === 'pending';
@@ -135,8 +135,9 @@ export function Requests({ s }: { s: Shared }) {
       {pending && <section><h2>Waiting for you</h2><ul><Request nights={span(request.first, request.last, other(request.slot))} title={`${them} asks for ${title}`} note="Sent this morning" href={s.wide || s.tablet ? to('calendar', request.first) : to('request')} /></ul></section>}
       {asked && <section><h2>Waiting for {family.names[other(family.you)]}</h2><ul><Request nights={span(asked.first, asked.last, other(asked.slot))} title={`You asked for ${nightsText(asked.first, asked.last).replace(/^(on|from) /, '')}`} note="Take it back any time" href={to('ask')} /></ul></section>}
       {!pending && !asked && <p className="quiet none">Nothing is waiting for an answer</p>}
-      {(answered || earlier.length > 0) && <section><h2>Earlier</h2><ul>
+      {(answered || ended || earlier.length > 0) && <section><h2>Earlier</h2><ul>
         {answered && <Request nights={span(request.first, request.last, request.state === 'accepted' ? request.slot : other(request.slot)).slice(0, 1)} title={request.state === 'accepted' ? 'You said yes' : 'You said no'} note={`${shortDate(request.first)}, ${request.state === 'accepted' ? `now at ${of(them)}` : `stays at ${of(family.names[other(request.slot)])}`}`} href={to('calendar', request.first)} />}
+        {ended && <Request nights={span(ended.first, ended.last, homeOn(agreement.plan, ended.last))} title="Your request ended" note={`${nightsText(ended.first, ended.last).replace(/^(on|from) /, '')}, after your yes to ${them}`} href={to('calendar', ended.first)} />}
         {earlier.map((e) => <Request key={e.day} nights={[{ day: e.day, home: e.home }]} title={e.title} note={e.note} href={to('calendar', e.day)} />)}
       </ul></section>}
     </main>

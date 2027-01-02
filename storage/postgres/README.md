@@ -62,4 +62,8 @@ Calendar JSON now returns the database-resolved household, child and plan IDs as
 
 Every authorization decision now also requires a current database lineage, a clock that has not moved back, and grants confirmed in the current epoch. Rules, operator steps and limits are in [authority epochs](../../docs/AUTHORITY-EPOCHS.md). `begin_epoch`, `confirm_grants` and `observe_clock` belong to the trusted operator; runtime roles cannot run them. This replaces earlier statements here that restore epochs and clock rollback are open, and that an accepted pass stays active after a restore. Calendar and receipt answers carry `epoch` and `authority_version`; proposals and decisions accept both as an optional precondition. `heartbeat` does the same as `observe_clock` and also compares the database with the epoch and time that a witness store outside it remembers; only its own login may run it. The runner also starts physical copies of the throwaway cluster on a second local socket, inside the same container without a network.
 
-Internal document revision: rev.5. External document version: 1.0.0. Last edited: 2027-01-02T07:30:24+00:00.
+## Two open requests
+
+One open request is permitted for each parent, not one for a plan. Accepting one ends the other as `superseded` if they share a day or if the plan is full; otherwise it moves it to the new revision. `parenting_view` returns `requests`, the newest of each parent and newest first, in place of `latest`. See [the rules](../../docs/PARENTING-SCHEDULE.md#two-open-requests). This replaces earlier statements here about a single pending request.
+
+Internal document revision: rev.6. External document version: 1.0.0. Last edited: 2027-01-02T08:28:29+00:00.

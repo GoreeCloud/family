@@ -4,15 +4,17 @@ import { AddEvent, Agreed, askEffect, AskNights, Requests } from './adding.tsx';
 import { Emergency, Health, Papers, School, Sizes } from './child.tsx';
 import { called, DemoAnswers, DRAFT, entriesOn, familyFrom, ONE_HOME, planFrom, she, TODAY, TODOS, TWO_HOMES, type Added, type Draft, type Entry, type Family, type Todo } from './demo.ts';
 import { AddIcon, BackIcon, CalendarIcon, CheckCircle, ChildIcon, NextIcon, NoCloudIcon, RequestsIcon, SettingsIcon, TodayIcon, TodoIcon } from './icons.tsx';
-import { Arrows, go, Heading, HomeKey, MonthGrid, Night, readPlace, Rows, rowsOf, to, useMedia, useOffline, type Shared, type View } from './parts.tsx';
-import { homeOn, monthCells, monthOf, nextMove, nights, withException, type Day, type Exception, type Month, type Slot } from './plan.ts';
+import { Arrows, go, Heading, HomeKey, MonthGrid, NewDot, Night, readPlace, Rows, rowsOf, to, useMedia, useOffline, type Shared, type View } from './parts.tsx';
+import { endsWith, homeOn, monthCells, monthOf, nextMove, nights, withException, type Day, type Exception, type Month, type Slot } from './plan.ts';
 import { ChildWindow, HouseKey, LostScene, OneHomeScene, RequestScene, SignInScene, TodayScene, WideScene } from './scene.tsx';
+import { EXAMPLES, hasNew, IDEAS, look, startLabs } from './ideas.ts';
+import { LabsPage } from './labs.tsx';
 import { Ai, Privacy, Profile, Settings, Support } from './settings.tsx';
 import { Setup } from './setup.tsx';
 import { TipBubble, tipsFor } from './tips.tsx';
-import { clock, dayNumber, leftToday, list, longDay, lower, monthName, nearDay, of, shortWeekday, weekdayName } from './words.ts';
+import { clock, dayNumber, leftToday, list, longDay, lower, monthName, nearDay, nightsText, of, shortWeekday, weekdayName } from './words.ts';
 
-const IN_SETTINGS: readonly View[] = ['settings', 'profile', 'privacy', 'ai', 'support'];
+const IN_SETTINGS: readonly View[] = ['settings', 'profile', 'privacy', 'ai', 'labs', 'support'];
 function Nav({ s }: { s: Shared }) {
   const { family, wide, place, agreement } = s;
   const pending = agreement.request.state === 'pending' && family.homes === 2;
@@ -29,7 +31,7 @@ function Nav({ s }: { s: Shared }) {
         <img src="./icons/app-icon.svg" alt="" width="48" height="48" />
         {items.map(link)}
         {(pending || s.asked || place.view === 'requests') && family.homes === 2 && <a href={to('requests')} aria-current={place.view === 'requests' ? 'page' : undefined}><RequestsIcon /><span>Requests</span>{pending && <b className="dot"><span className="sr">, one new</span></b>}</a>}
-        <a className="round end" href={to('settings')} aria-label="Settings and profile" aria-current={IN_SETTINGS.includes(place.view) ? 'page' : undefined}><SettingsIcon /></a>
+        <a className="round end" href={to('settings')} aria-label={`Settings and profile${hasNew(s.labs) ? ', something new' : ''}`} aria-current={IN_SETTINGS.includes(place.view) ? 'page' : undefined}><SettingsIcon />{hasNew(s.labs) && <NewDot />}</a>
       </nav>
     );
   }
@@ -85,7 +87,7 @@ function Today({ s }: { s: Shared }) {
   const day = (scene: ReactNode) => wakes && <div className="daylight">{scene}</div>;
   // The child at the window is the last thing to come. Then the light layer goes.
   const end = (e: { animationName: string }) => { if (e.animationName === 'peek') setDusk(false); };
-  const settings = <a className="round corner" href={to('settings')} aria-label="Settings and profile"><SettingsIcon /></a>;
+  const settings = <a className="round corner" href={to('settings')} aria-label={`Settings and profile${hasNew(s.labs) ? ', something new' : ''}`}><SettingsIcon />{hasNew(s.labs) && <NewDot />}</a>;
   const band = offline !== null && <div className="offline" role="status"><NoCloudIcon /><p><strong>No connection</strong><span>This is how it was at {offline}</span></p></div>;
   const safe = offline !== null && s.unsent && <p className="quiet safe">Your change is safe here. It goes out by itself later.</p>;
   const next = free ? Array.from({ length: 30 }, (_, i) => s.entries(TODAY + 1 + i)[0]).find(Boolean) : undefined;
@@ -266,17 +268,19 @@ function SignIn({ s }: { s: Shared }) {
 
 const TITLES: Record<View, string> = {
   'sign-in': 'Sign in', today: 'Today', calendar: 'Calendar', child: 'Child', 'to-do': 'To do', request: 'Request', lost: 'Answer', add: 'Add an event', ask: 'Ask for nights', requests: 'Requests', agreed: 'Agreed',
-  emergency: 'Emergency card', health: 'Health', school: 'School', sizes: 'Sizes', papers: 'Papers', settings: 'Settings', profile: 'Profile', privacy: 'Privacy', ai: 'AI', support: 'Support', setup: 'Setup',
+  emergency: 'Emergency card', health: 'Health', school: 'School', sizes: 'Sizes', papers: 'Papers', settings: 'Settings', profile: 'Profile', privacy: 'Privacy', ai: 'AI', labs: 'GoreeCloud Labs', support: 'Support', setup: 'Setup',
 };
 const PAGES = {
   'sign-in': SignIn, today: Today, calendar: Calendar, child: Child, 'to-do': TodoPage, request: RequestPage, lost: Lost, add: AddEvent, ask: AskNights, requests: Requests, agreed: Agreed,
-  emergency: Emergency, health: Health, school: School, sizes: Sizes, papers: Papers, settings: Settings, profile: Profile, privacy: Privacy, ai: Ai, support: Support, setup: Setup,
+  emergency: Emergency, health: Health, school: School, sizes: Sizes, papers: Papers, settings: Settings, profile: Profile, privacy: Privacy, ai: Ai, labs: LabsPage, support: Support, setup: Setup,
 };
 /** These fill the window. The second list does so on a phone only. */
 const ALONE: readonly View[] = ['sign-in', 'request', 'lost', 'agreed', 'emergency', 'setup'];
 const ALONE_SMALL: readonly View[] = ['add', 'ask', 'requests', ...IN_SETTINGS];
 /** To see the drawn request that waits for Jo: `?asked=yes`. */
 const ASKED: Exception = { first: Date.UTC(2027, 0, 15) / 86_400_000, last: Date.UTC(2027, 0, 16) / 86_400_000, slot: 'A' };
+/** To see a request end, because a yes to the other one is for the same night: `?asked=same`. */
+const SAME: Exception = { first: TODAY + 1, last: TODAY + 2, slot: 'A' };
 
 export function App() {
   const options = useMemo(() => new URLSearchParams(location.search), []);
@@ -286,9 +290,11 @@ export function App() {
   const [place, setPlace] = useState(readPlace);
   const [done, setDone] = useState<Readonly<Record<string, boolean>>>({});
   const [added, setAdded] = useState<readonly Added[]>([]);
-  const [asked, setAsked] = useState<Exception | null>(() => (options.get('asked') === 'yes' && family.homes === 2 ? ASKED : null));
+  const [asked, setAsked] = useState<Exception | null>(() => (family.homes === 1 ? null : ({ yes: ASKED, same: SAME })[options.get('asked') ?? ''] ?? null));
+  const [ended, setEnded] = useState<Exception | null>(null);
   const [draft, setDraft] = useState<Draft>(() => ({ ...DRAFT, homes: family.homes }));
   const [saved, setSaved] = useState<Draft>(draft);
+  const [labs, setLabs] = useState(() => startLabs(options.get('labs') === 'ideas' ? EXAMPLES : IDEAS));
   const [tip, setTip] = useState<number | null>(null);
   const [message, setMessage] = useState('');
   const [waiting, setWaiting] = useState(false);
@@ -318,6 +324,7 @@ export function App() {
 
   // Signing in starts the first steps. Settings opens single pages, and forgets what was not saved.
   const starts = place.view === 'sign-in';
+  useEffect(() => { if (place.view === 'labs') setLabs(look); }, [place.view]);
   const inSettings = IN_SETTINGS.includes(place.view);
   useEffect(() => { if (starts || inSettings) setDraft({ ...saved, first: starts }); }, [starts, inSettings, saved]);
 
@@ -326,7 +333,10 @@ export function App() {
     const now = answers.current();
     setAgreement(now);
     const { request } = now;
-    if (outcome === 'done' && request.state === 'accepted') { go('agreed'); return; }
+    if (outcome === 'done' && request.state === 'accepted') {
+      if (asked && endsWith(asked, request)) { setAsked(null); setEnded(asked); setMessage(`Your request for ${nightsText(asked.first, asked.last).replace(/^(on|from) /, '')} ended, because ${of(family.child.name)} nights changed`); }
+      go('agreed'); return;
+    }
     setMessage(outcome === 'refused' ? 'This can’t be answered any more' : `Nothing changes. ${family.names[request.proposer]} can see your answer`);
     go('calendar', request.first);
   };
@@ -340,7 +350,7 @@ export function App() {
     setDraft({ ...all, first: false }); setSaved({ ...all, first: false });
     if (how !== 'people' || draft.first || all.homes !== family.homes) {
       answers.restart(planFrom(all));
-      setAgreement(answers.current()); setAsked(null); setAdded([]);
+      setAgreement(answers.current()); setAsked(null); setEnded(null); setAdded([]);
       setFamily({ ...familyFrom(all), fresh: true });
     } else setFamily({ ...familyFrom(all), ...(family.fresh ? { fresh: true } : {}), ...(family.free ? { free: true } : {}) });
     if (draft.first) setTip(0);
@@ -348,7 +358,7 @@ export function App() {
     go(draft.first ? 'today' : 'settings');
   };
   const s: Shared = {
-    family, agreement, dark, wide, tablet, place, todos, waiting, sent, offline, unsent, asked, draft, finish, say: setMessage,
+    family, agreement, dark, wide, tablet, place, todos, waiting, sent, offline, unsent, asked, ended, draft, finish, say: setMessage, labs, setLabs,
     entries: (d: Day): Entry[] => entriesOn(family, d, added), add: (e) => setAdded((all) => [...all, e]),
     ask: setAsked, takeBack: () => setAsked(null), change: (d) => setDraft((now) => ({ ...now, ...d })),
     toggle: (id) => setDone((all) => ({ ...all, [id]: !(all[id] ?? TODOS.find((t) => t.id === id)?.done) })),
