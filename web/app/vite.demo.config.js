@@ -4,5 +4,5 @@ import { fileURLToPath } from 'node:url';
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 export default defineConfig({
   root: here('./demo'), publicDir: here('./public'), base: './',
-  build: { outDir: here('./dist-demo'), emptyOutDir: true, assetsInlineLimit: 0, sourcemap: false, target: 'es2022', modulePreload: { polyfill: false } },
+  build: { outDir: here('./dist-demo'), emptyOutDir: true, license: { fileName: 'licenses.md' }, assetsInlineLimit: 0, sourcemap: false, target: 'es2022', modulePreload: { polyfill: false } },
 });

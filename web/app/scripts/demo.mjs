@@ -28,6 +28,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!folder) throw new Error('Which folder?');
   for (const name of NOT_HERE) await rm(join(folder, name), { force: true });
   const found = await problems(folder);
+  // Whoever gets the files also gets the licenses of the outside parts in them.
+  const licenses = await readFile(join(folder, 'licenses.md'), 'utf8').catch(() => '');
+  for (const part of ['react', 'react-dom', 'scheduler']) if (!licenses.includes(`## ${part} - `)) found.push(`The license of ${part} is missing`);
+  await readFile(join(folder, 'fonts', 'OFL.txt')).catch(() => found.push('The license of the typeface is missing'));
   if (found.length) { console.error(`This demo is not isolated:\n${found.join('\n')}`); process.exit(1); }
   console.log('Demo: no address, sign-in, storage or worker in any file');
 }

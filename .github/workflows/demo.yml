@@ -1,0 +1,54 @@
+# Puts the public demo of the web app on https://goreecloud.github.io/family/
+# Only by hand, and only from main: a merge alone never changes what people see.
+# How to take it down again is in web/app/README.md.
+name: Public demo
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: public-demo
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: web/app
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install exactly the locked packages, without their scripts
+        run: npm ci --ignore-scripts --no-fund --no-audit
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - name: Build the demo and look through its files
+        run: npm run build:demo
+      - name: Use the finished builds in Chrome
+        run: npm run test:browser
+        env:
+          CHROME: /usr/bin/google-chrome
+      - name: What goes online
+        run: find dist-demo -type f -exec sha256sum {} +
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: web/app/dist-demo
+          retention-days: 1
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

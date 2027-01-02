@@ -50,11 +50,15 @@ The day rules in [src/plan.ts](src/plan.ts) are those of the Rust core: whole da
 
 ## Public demo
 
-`npm run build:demo` writes it to `dist-demo`. **It is not published.** Its address and first publication need the founder’s approval.
+`npm run build:demo` writes it to `dist-demo`. Its place is <https://goreecloud.github.io/family/>. The founder approved that address and the first publication on January 2, 2027.
 
 - It has an entry of its own, [demo/main.tsx](demo/main.tsx), so the sign-in page, the service worker and the special cases of the app are not in its files. [scripts/demo.mjs](scripts/demo.mjs) stops the build if an address, a sign-in, storage or a way to a server is in any of them.
 - Its page forbids every request. Nothing is stored, and closing it ends everything. “Start over” does the same.
-- Put it on a site of its own, never on a subdomain of a real app. The server should also send `X-Content-Type-Options: nosniff` and `Content-Security-Policy: frame-ancestors 'none'`, which a page cannot say about itself.
+- **Putting a version online:** start the workflow [Public demo](../../.github/workflows/demo.yml) by hand, from `main`. It runs every check again first. A merge alone changes nothing that people see.
+- **Taking it down:** switch off Pages in the settings of the repository, or run `gh api -X DELETE repos/GoreeCloud/family/pages`. Nobody keeps a copy on their device, because the demo has no service worker.
+- Browsers treat `goreecloud.github.io` as a site of its own, apart from every real app. Keep it that way: never put the demo on a subdomain of one.
+- **Limit:** GitHub Pages sends no headers of our choice, so another page can show the demo in a frame. There is nothing to sign in to and nothing is kept.
+- The licenses of React and the typeface are among its files, in `licenses.md` and `fonts/OFL.txt`.
 
 ## Offline and updates
 
@@ -98,4 +102,4 @@ To see special cases, add one of these before the `#`: `?family=one` for a famil
 
 Packages were checked on December 26, 2026: `npm audit` found no known vulnerability, every package has a checksum, and three reach the browser: React, React DOM and its scheduler.
 
-Internal document revision: rev.4. External document version: 1.0.0. Last edited: 2027-01-02T13:02:41+00:00.
+Internal document revision: rev.5. External document version: 1.0.0. Last edited: 2027-01-02T13:41:27+00:00.
