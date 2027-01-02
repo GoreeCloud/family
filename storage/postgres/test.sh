@@ -24,8 +24,9 @@ admin=postgres
 a=family_fixture_owner_a
 b=family_fixture_child_a
 c=family_fixture_owner_b
+beat=family_fixture_clock
 sql() { docker exec -i "$cid" psql -X -v ON_ERROR_STOP=1 -Atq -U "$1" -d "$db" "${@:2}"; }
-docker exec "$cid" psql -X -v ON_ERROR_STOP=1 -U postgres -q -c "CREATE ROLE family_fixture_schema_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS; CREATE ROLE $a LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS; CREATE ROLE $b LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS; CREATE ROLE $c LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;"
+docker exec "$cid" psql -X -v ON_ERROR_STOP=1 -U postgres -q -c "CREATE ROLE family_fixture_schema_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS; CREATE ROLE $a LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS; CREATE ROLE $b LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS; CREATE ROLE $c LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS; CREATE ROLE $beat LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;"
 docker exec "$cid" createdb -U postgres -O family_fixture_schema_owner "$db"
 sql "$admin" < schema.sql
 sql "$admin" < seed.sql
@@ -558,6 +559,33 @@ check stamp_ignores_other_child "$((v0+2))" "$b" "SELECT $v->>'authority_version
 check clock_advanced_by_decision t "$admin" "SELECT observed_at BETWEEN clock_timestamp()-interval '5 minutes' AND clock_timestamp() FROM family.households WHERE id='$h1'"
 check clock_heartbeat t "$admin" 'SELECT family.observe_clock()'
 denied clock_heartbeat_runtime_denied "$a" 'SELECT family.observe_clock()' 42501
+# The heartbeat compares itself with the witness outside the database.
+now_epoch="$(sql "$admin" -c 'SELECT family.current_epoch()')"
+micros() { sql "$admin" -c "SELECT (extract(epoch FROM $1)*1000000)::bigint FROM family.lineage"; }
+verdict() { printf "SELECT verdict FROM family.heartbeat(%s,%s)" "$1" "$2"; }
+check beat_sound "sound|$now_epoch" "$beat" "SELECT verdict,beat_epoch FROM family.heartbeat($now_epoch,0)"
+last="$(micros beat_at)"
+check beat_covers_every_household 0 "$admin" "SELECT count(*) FROM family.households x,family.lineage l WHERE x.observed_at<l.started_at OR x.observed_at>l.beat_at"
+next="$(sql "$beat" -c "SELECT beat_micros FROM family.heartbeat($now_epoch,$last)")"
+[[ "$next" -gt "$last" ]] || { echo 'FAIL beat_exact_witness' >&2; exit 1; }; count=$((count+1)); echo 'PASS beat_exact_witness'
+check beat_answer_is_what_is_kept "$next" "$admin" "SELECT (extract(epoch FROM beat_at)*1000000)::bigint FROM family.lineage"
+check beat_one_microsecond_lost rolled_back "$beat" "$(verdict "$now_epoch" $((next+1)))"
+check beat_epoch_lost rolled_back "$beat" "$(verdict $((now_epoch+1)) 0)"
+check beat_refusal_says_nothing_else t "$beat" "SELECT beat_epoch IS NULL AND beat_micros IS NULL FROM family.heartbeat($((now_epoch+1)),0)"
+check beat_refusal_changes_nothing "$next" "$admin" "SELECT (extract(epoch FROM beat_at)*1000000)::bigint FROM family.lineage"
+denied beat_witness_required "$beat" "$(verdict NULL 0)" 22023
+denied beat_witness_time_required "$beat" "$(verdict 1 NULL)" 22023
+denied beat_witness_epoch_range "$beat" "$(verdict 0 0)" 22023
+denied beat_witness_time_range "$beat" "$(verdict 1 9007199254740992)" 22023
+denied beat_isolation "$beat" "BEGIN ISOLATION LEVEL REPEATABLE READ; $(verdict 1 0)" 25000
+denied beat_runtime_denied "$a" "$(verdict 1 0)" 42501
+denied beat_login_no_records "$beat" 'SELECT count(*) FROM family.records' 42501
+denied beat_login_no_lineage "$beat" 'SELECT * FROM family.lineage' 42501
+denied beat_login_no_operator "$beat" "SELECT family.begin_epoch(1,'2026-01-01 UTC')" 42501
+denied beat_login_no_confirmation "$beat" "SELECT family.confirm_grants('$h1','$a')" 42501
+sql "$admin" -c "UPDATE family.lineage SET beat_at=clock_timestamp()+interval '1 hour'"
+check beat_clock_behind_last_beat clock "$beat" "$(verdict "$now_epoch" 0)"
+sql "$admin" -c "UPDATE family.lineage SET beat_at=clock_timestamp()"
 denied clock_private_advance "$a" "SELECT family.advance_clock('$h1')" 42501
 denied clock_private_lineage "$a" 'SELECT * FROM family.lineage' 42501
 sql "$admin" -c "UPDATE family.households SET observed_at=clock_timestamp()+interval '1 hour' WHERE id='$h1'"
@@ -570,6 +598,7 @@ check clock_back_receipt_denied "" "$b" "SELECT family.parenting_receipt('$h1','
 check clock_back_propose_denied "" "$a" "SELECT family.parenting_propose($pw)"
 check clock_back_offer_denied "" "$a" "SELECT family.offer_pass('$h1','$b',ARRAY['$p2'::uuid],ARRAY['schedule'],ARRAY[true],60,3600,true)"
 check clock_back_heartbeat_reports f "$admin" 'SELECT family.observe_clock()'
+check clock_back_beat_reports clock "$beat" "$(verdict "$now_epoch" 0)"
 denied clock_back_confirmation "$admin" "SELECT family.confirm_grants('$h1','$a')" 55000
 check clock_back_other_household_unaffected t "$c" 'SELECT count(*)>0 FROM family.records'
 check clock_watermark_kept "$mark" "$admin" "SELECT observed_at FROM family.households WHERE id='$h1'"
@@ -594,8 +623,10 @@ check parent_restored_calendar_locked "" "$a" "SELECT $v"
 check parent_restored_receipt_locked "" "$b" "SELECT family.parenting_receipt('$h1','$plan',1)"
 check parent_restored_accept_locked "" "$b" "SELECT family.parenting_resolve('$h1','$plan',2,6,'accepted')"
 check parent_restored_heartbeat_reports f "$admin" 'SELECT family.observe_clock()'
+check parent_restored_beat_reports lineage "$beat" "$(verdict 1 0)"
 check parent_restored_epoch 10 "$admin" "SELECT family.begin_epoch(9,'2026-01-01 UTC')"
 check parent_restored_pending_withdrawn_at_once cancelled "$admin" "SELECT state FROM family.parenting_proposals WHERE plan_id='$plan' AND sequence=6"
+check parent_restored_beat_sound "sound|10" "$beat" "SELECT verdict,beat_epoch FROM family.heartbeat(9,$next)"
 check parent_restored_unconfirmed_hidden "" "$b" "SELECT $v"
 confirm_all
 check parent_restored_pending_cancelled cancelled "$b" "SELECT $v #>>'{latest,state}'"
@@ -648,10 +679,12 @@ stale="$(sql "$admin" -c "SELECT authority_version FROM family.parenting_plans W
 sql "$admin" -c "UPDATE family.grants SET revoked=true WHERE household_id='$h1' AND login='$a' AND scope_id='$p1' AND class='schedule' AND action='write'"
 now_version="$(sql "$admin" -c "SELECT authority_version FROM family.parenting_plans WHERE id='$plan'")"
 [[ "$now_version" -gt "$stale" ]] || { echo 'FAIL withdrawal version'; exit 1; }
+last="$(sql "$beat" -c "SELECT beat_micros FROM family.heartbeat(10,0)")"
 start_copy "$copy"
 physical_check snapshot_rollback_not_visible_inside t "$admin" 'SELECT family.lineage_current()'
 physical_check snapshot_rollback_shown_by_version "$stale" "$a" "SELECT $v->>'authority_version'"
 physical_check snapshot_rollback_denied_by_witness "" "$a" "SELECT family.parenting_propose($pw,10,$now_version)"
+physical_check snapshot_rollback_reported_by_beat rolled_back "$beat" "$(verdict 10 "$last")"
 stop_copy "$copy"
 # A dump restored on a new server: even with the same database number and the
 # same timeline, the cluster itself is another one.

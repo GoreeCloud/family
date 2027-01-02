@@ -2,6 +2,28 @@
 
 Nothing has been released or deployed. All entries describe synthetic, experimental source.
 
+## 2027-01-02 — Witness store and heartbeat
+
+**Security**
+
+- Family now notices when its database was set back to an older disk state, also after a restart. Before this change, the memory needed for that existed only while a program was running. A found rollback closes everything until an operator starts a new epoch.
+- A heartbeat with a login of its own compares database and store for all households, records included.
+- An answer is released only after the store remembers it on disk.
+
+**Added**
+
+- `WitnessStore`, `WitnessedParenting`, `ClockConnection` and `Pacemaker` in the [PostgreSQL adapter](../adapters/postgres/README.md), and `family.heartbeat` in the database contract. No new third-party package.
+
+**Changed**
+
+- The adapter needs Rust 1.89 instead of 1.88, for the file lock. The core still supports 1.85.
+
+**Checks**
+
+- Five exercises on a second throwaway server: its disk set back with and without a heartbeat in between, a dump restored, a clock that is behind, and an outage followed by a rollback. Thirteen unit tests of the store. The database suite grew from 397 to 420 checks.
+
+**Honest limits:** no service runs the heartbeat yet. For records, a step back that is shorter than the heartbeat interval stays unnoticed. The store helps only if it is not on the same disk or in the same backup as the database.
+
 ## 2026-12-27 — The missing screens of the web app
 
 **Added**
@@ -82,4 +104,4 @@ Civil-day schedules, revision-bound change requests, participant authorization, 
 
 Synthetic policy, records, collaboration, Sharing Passes, database contract and fictional web preview. See [implemented features](IMPLEMENTED%20FEATURES.md).
 
-Internal document revision: rev.6. External document version: 1.0.0. Last edited: 2026-12-27T14:58:55+00:00.
+Internal document revision: rev.7. External document version: 1.0.0. Last edited: 2027-01-02T07:30:24+00:00.

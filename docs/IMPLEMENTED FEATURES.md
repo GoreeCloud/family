@@ -10,10 +10,11 @@
 | Parenting schedules, agreed exceptions, change requests and receipts | Rust model, PostgreSQL contract | Rust and database tests |
 | Authority epochs, durable clock and rollback witness | PostgreSQL contract, Rust storage boundary (parenting plans only) | Rust and database tests |
 | Live database connection for parenting plans: local socket, proven ordinary login, deadlines, unknown outcomes | [PostgreSQL adapter](../adapters/postgres/README.md), development only | Live tests on PostgreSQL 18.7 |
+| Durable witness store and heartbeat: notices a database that was set back in place, and keeps withdrawn access withdrawn after a restore | [PostgreSQL adapter](../adapters/postgres/README.md), development only. Parenting plans for every read and change, everything else back to the last beat | Backup and restore exercises on PostgreSQL 18.7 |
 | Emergency card, document inbox and lifetime transfer rules | Rust model only | Rust tests |
 | Installable web app with the approved Two homes screens and made-up data: where the child is, nights per home, adding an event, asking for nights, answering a request, a lost answer, lists of each home, the child’s pages, settings, first steps, tips, offline use | [Web app](../web/app/README.md) | Unit tests and browser checks of the finished build |
 | Dashboard, calendar, timeline and relationship preview with fictional data | Static web preview | Model tests. Later screens have no browser qualification |
 
 Platforms: the Rust core is tested on Linux x86_64. The database contract is tested on PostgreSQL 18.7. The web app is tested in Chrome on Linux only, not on a real phone. No Android or desktop app exists.
 
-Internal document revision: rev.4. External document version: 1.0.0. Last edited: 2026-12-27T14:58:55+00:00.
+Internal document revision: rev.5. External document version: 1.0.0. Last edited: 2027-01-02T07:30:24+00:00.
