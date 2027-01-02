@@ -2,6 +2,13 @@
 
 Nothing has been released or deployed. All entries describe synthetic, experimental source.
 
+## 2027-01-02 — A way to put the demo online
+
+**Added**
+
+- A workflow that puts the demo on `goreecloud.github.io/family`. It is started by hand, only from `main`, and runs every check first.
+- Both builds of the web app now contain the licenses of their outside parts, and the demo is refused without them.
+
 ## 2027-01-02 — Waiting, copying, and a public demo that is not published
 
 **Added**
